@@ -1,6 +1,6 @@
 #!/bin/bash
 set -e
-mkdir -p app/src/main/java/com/meu/launcher app/src/main/assets
+mkdir -p app/src/main/java/com/meu/launcher app/src/main/assets/css app/src/main/assets/js
 cat > settings.gradle.kts <<'EOF_FILE'
 pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
 dependencyResolutionManagement { repositories { google(); mavenCentral() } }
@@ -67,6 +67,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
@@ -122,6 +123,21 @@ class MainActivity : Activity() {
             }
         }
         web.loadUrl("file:///android_asset/index.html")
+        if (Build.VERSION.SDK_INT >= 29) {
+            web.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                val d = resources.displayMetrics.density
+                val h = (200 * d).toInt()
+                val top = (v.height - h) / 2
+                if (v.height > h) v.systemGestureExclusionRects = listOf(Rect(0, top, (36 * d).toInt(), top + h))
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        web.evaluateJavascript("(window.onBack?window.onBack():false)") { r ->
+            if (r != "true") super@MainActivity.onBackPressed()
+        }
     }
 
     val prefs by lazy { getSharedPreferences("l", MODE_PRIVATE) }
@@ -577,6 +593,7 @@ input[type=range]{width:100%}
 .nav.l{left:calc(8px + env(safe-area-inset-left,0px))}
 .nav.r{right:calc(8px + env(safe-area-inset-right,0px))}
 </style>
+<link rel="stylesheet" href="css/nav.css">
 </head>
 <body>
 <div class="bg" id="b0"></div><div class="bg" id="b1"></div>
@@ -585,6 +602,7 @@ input[type=range]{width:100%}
 <button class="nav l" id="bprev" aria-label="Jogo anterior">‹</button><button class="nav r" id="bnext" aria-label="Próximo jogo">›</button>
 <div id="app">
   <div class="top">
+    <button class="mbtn" id="navbtn" aria-label="Abrir menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z"/></svg></button>
     <span class="logo">Minha biblioteca</span>
     <span id="clock">--:--</span>
     <span class="bat"><i><b id="bl"></b></i></span>
@@ -648,6 +666,18 @@ input[type=range]{width:100%}
   <div class="grid" id="cg"></div>
   <div class="acts"><button class="b-c" id="ccfg">Chaves (☰)</button><button class="b-c" id="cx">Fechar</button></div>
 </div></div>
+<section class="page" id="pg-ach" aria-hidden="true"><div class="ph"><button class="mbtn" data-menu aria-label="Abrir menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z"/></svg></button><h1>Achievements</h1></div><div class="pb" id="ach-body"></div></section>
+<section class="page" id="pg-set" aria-hidden="true"><div class="ph"><button class="mbtn" data-menu aria-label="Abrir menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z"/></svg></button><h1>Settings</h1></div><div class="pb" id="set-body"></div></section>
+<div id="edge"></div>
+<div id="scrim"></div>
+<nav id="side" aria-label="Navegação"><div class="sin">
+  <button class="stg" id="sidetg" aria-label="Expandir ou recolher o menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg></button>
+  <div class="its">
+    <button class="it on" data-p="home" aria-label="Home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg><span>Home</span></button>
+    <button class="it" data-p="achievements" aria-label="Achievements"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 5h-2V3H7v2H5c-1.1 0-2 .9-2 2v1c0 2.55 1.92 4.63 4.39 4.94.63 1.5 1.98 2.63 3.61 2.96V19H7v2h10v-2h-4v-3.1c1.63-.33 2.98-1.46 3.61-2.96C19.08 12.63 21 10.55 21 8V7c0-1.1-.9-2-2-2zM5 8V7h2v3.82C5.84 10.4 5 9.3 5 8zm14 0c0 1.3-.84 2.4-2 2.82V7h2v1z"/></svg><span>Achievements</span></button>
+    <button class="it" data-p="settings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg><span>Settings</span></button>
+  </div>
+</div></nav>
 <div id="toast"></div>
 <script>
 (function(){
@@ -732,7 +762,7 @@ function rs(){var r=window.devicePixelRatio||1;W=cv.width=innerWidth*r;H=cv.heig
 rs();addEventListener("resize",rs);
 for(var i=0;i<46;i++)P.push({x:Math.random(),y:Math.random(),r:Math.random()*2.2+.6,v:Math.random()*.00035+.00008,s:Math.random()*.0002-.0001,a:Math.random()*.5+.2,p:Math.random()*6});
 var rm=matchMedia("(prefers-color-scheme: dark)")&&matchMedia("(prefers-reduced-motion: reduce)").matches;
-function frame(t){cx.clearRect(0,0,W,H);
+function frame(t){if((window.bpPage&&window.bpPage!=="home")||window.bpFx===false){if(window.bpFx===false)cx.clearRect(0,0,W,H);if(!rm)requestAnimationFrame(frame);return}cx.clearRect(0,0,W,H);
   P.forEach(function(q){q.y-=q.v*16;q.x+=q.s*16+Math.sin(t/2000+q.p)*.0003;if(q.y<-.02){q.y=1.02;q.x=Math.random()}
     cx.globalAlpha=q.a*(.6+.4*Math.sin(t/900+q.p));cx.fillStyle="hsl("+hue+",90%,72%)";cx.shadowColor="hsl("+hue+",90%,60%)";cx.shadowBlur=10;
     cx.beginPath();cx.arc(q.x*W,q.y*H,q.r*(window.devicePixelRatio||1),0,6.283);cx.fill()});
@@ -838,6 +868,152 @@ if(isApp&&!games.length)setTimeout(function(){$("#mn").click()},400);
 render();
 })();
 </script>
+<script src="js/nav.js"></script>
 </body>
 </html>
+EOF_FILE
+cat > app/src/main/assets/css/nav.css <<'EOF_FILE'
+/* Navegação lateral, páginas e Settings (Etapa 1) */
+.mbtn{width:40px;height:40px;border:0;border-radius:12px;background:rgba(255,255,255,.12);color:#fff;display:grid;place-items:center;flex:none;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);transition:transform .12s,background .2s}
+.mbtn svg{width:22px;height:22px;fill:currentColor}
+.mbtn:active{transform:scale(.92);background:rgba(255,255,255,.22)}
+#mn{display:none}
+.top{padding-left:calc(18px + env(safe-area-inset-left,0px))}
+.nav.l{left:calc(34px + env(safe-area-inset-left,0px))}
+#app{transition:visibility 0s}
+body.onpage #app,body.onpage #fx{visibility:hidden;transition:visibility 0s linear .28s}
+
+#edge{position:fixed;left:0;top:0;bottom:0;width:calc(28px + env(safe-area-inset-left,0px));z-index:9;touch-action:none}
+#scrim{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:29;touch-action:none}
+#side{position:fixed;top:0;bottom:0;left:env(safe-area-inset-left,0px);width:0;overflow:hidden;visibility:hidden;z-index:30;background:linear-gradient(180deg,rgba(20,29,44,.97),rgba(10,15,24,.97));border-radius:0 24px 24px 0;box-shadow:6px 0 30px rgba(0,0,0,.45);touch-action:none;-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px)}
+.sin{width:244px;height:100%;padding:calc(14px + env(safe-area-inset-top,0px)) 0 calc(14px + env(safe-area-inset-bottom,0px)) 16px;display:flex;flex-direction:column}
+.stg{width:36px;height:36px;margin-left:4px;border:0;border-radius:50%;background:rgba(255,255,255,.08);color:#cfd9e6;display:grid;place-items:center;flex:none}
+.stg svg{width:22px;height:22px;fill:currentColor;transform:rotate(180deg);transition:transform .2s}
+#side.exp .stg svg{transform:none}
+.its{flex:1;display:flex;flex-direction:column;justify-content:center;gap:14px}
+.it{width:var(--iw,0px);height:44px;flex:none;border:0;border-radius:22px;background:rgba(255,255,255,.1);color:#e8eef5;display:flex;align-items:center;padding:0;overflow:hidden;transition:background .2s,color .2s}
+.it svg{flex:none;width:24px;height:24px;margin-left:10px;fill:currentColor}
+.it span{margin-left:14px;font-weight:700;font-size:15px;white-space:nowrap;opacity:var(--lab,0)}
+.it.on{background:var(--ac);color:#06121c}
+
+.page{position:fixed;inset:0;z-index:8;display:flex;flex-direction:column;background:radial-gradient(120% 80% at 85% 0%,rgba(46,70,120,.35),transparent 60%),#0b1118;transform:translateX(28px);opacity:0;visibility:hidden;overflow:hidden;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);transition:transform .28s cubic-bezier(.2,.8,.2,1),opacity .28s,visibility 0s linear .28s}
+.page.show{transform:none;opacity:1;visibility:visible;transition:transform .28s cubic-bezier(.2,.8,.2,1),opacity .28s,visibility 0s}
+.ph{display:flex;align-items:center;gap:14px;padding:12px 18px}
+.ph h1{margin:0;font-size:20px}
+.pb{flex:1;overflow:auto;padding:4px 18px 28px;-webkit-overflow-scrolling:touch}
+.cd{background:#141c27;border-radius:16px;padding:16px;margin:0 auto 12px;max-width:640px}
+.cd h3{margin:0 0 10px;font-size:16px}
+.cd p{margin:0 0 10px}
+.mu{color:var(--mu);font-size:13px;line-height:1.45}
+.rw{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 0;border-top:1px solid #1f2b3b;font-size:14px;color:var(--tx);margin:0}
+.rw:first-of-type{border-top:0}
+.tag{font-size:11px;font-weight:700;padding:4px 9px;border-radius:10px;background:#243244;color:var(--mu);white-space:nowrap}
+.tag.ok{background:#17432b;color:#7ee2a0}
+.bt{margin-top:10px;padding:11px 16px;border:0;border-radius:10px;background:var(--ac);color:#06121c;font-weight:800;font-size:14px}
+.tg{-webkit-appearance:none;appearance:none;width:46px;height:26px;border-radius:13px;background:#33445a;position:relative;flex:none;transition:background .2s;margin:0}
+.tg::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:transform .2s}
+.tg:checked{background:var(--ac)}
+.tg:checked::after{transform:translateX(20px)}
+EOF_FILE
+cat > app/src/main/assets/js/nav.js <<'EOF_FILE'
+/* Navegação lateral (compacta e expandida), páginas e Settings. Etapa 1. */
+(function(){
+"use strict";
+var $=function(s){return document.querySelector(s)};
+var COMP=76,EXP=244,PAD=16;
+var w=0,raf=0,cur="home",D=null,sup=false;
+var side=$("#side"),scrim=$("#scrim"),edge=$("#edge");
+var rmo=false;try{rmo=matchMedia("(prefers-reduced-motion: reduce)").matches}catch(e){}
+try{window.bpFx=localStorage.getItem("bp_fx")!=="0"}catch(e){window.bpFx=true}
+window.bpPage="home";
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
+
+/* ---- painel: largura controlada (0 = fechado, 76 = só ícones, 244 = completo) ---- */
+function setW(x){w=Math.max(0,Math.min(EXP,x));
+  side.style.width=w+"px";side.style.visibility=w>1?"visible":"hidden";
+  side.style.setProperty("--iw",Math.max(0,w-PAD*2)+"px");
+  side.style.setProperty("--lab",String(Math.max(0,Math.min(1,(w-COMP)/(EXP-COMP)))));
+  side.classList.toggle("exp",w>(COMP+EXP)/2);
+  scrim.style.opacity=String(Math.min(1,w/EXP)*0.55);
+  scrim.style.pointerEvents=w>4?"auto":"none";
+  edge.style.display=w>4?"none":"block"}
+function tween(to){cancelAnimationFrame(raf);var from=w;
+  if(rmo||from===to){setW(to);return}
+  var t0=performance.now(),d=Math.max(160,Math.min(320,Math.abs(to-from)*1.5));
+  (function step(t){var k=Math.min(1,(t-t0)/d);k=1-Math.pow(1-k,3);setW(from+(to-from)*k);if(k<1)raf=requestAnimationFrame(step)})(t0)}
+function openM(){tween(EXP)}
+function closeM(){tween(0)}
+function toggleM(){if(w>4)closeM();else openM()}
+function expandToggle(){tween(w>=EXP-2?COMP:EXP)}
+
+/* ---- gesto: acompanha o dedo em tempo real ---- */
+function pd(e){if(e.pointerType==="mouse"&&e.button!==0)return;cancelAnimationFrame(raf);
+  D={id:e.pointerId,x0:e.clientX,y0:e.clientY,w0:w,on:false,fe:e.currentTarget===edge,h:[[performance.now(),e.clientX]]};
+  if(D.fe){D.on=true;try{e.currentTarget.setPointerCapture(e.pointerId)}catch(x){}}}
+function pm(e){if(!D||e.pointerId!==D.id)return;
+  var dx=e.clientX-D.x0,dy=e.clientY-D.y0;
+  if(!D.on){if(Math.abs(dx)<8&&Math.abs(dy)<8)return;
+    if(Math.abs(dy)>Math.abs(dx)){D=null;return}
+    D.on=true;try{e.currentTarget.setPointerCapture(e.pointerId)}catch(x){}}
+  sup=true;D.h.push([performance.now(),e.clientX]);if(D.h.length>6)D.h.shift();
+  setW(D.fe?e.clientX:D.w0+dx)}
+function pu(e){if(!D||e.pointerId!==D.id)return;
+  var d=D;D=null;if(!d.on)return;
+  var now=performance.now(),h=d.h.filter(function(s){return now-s[0]<100}),v=0;
+  if(h.length>1)v=(h[h.length-1][1]-h[0][1])/Math.max(1,h[h.length-1][0]-h[0][0]);
+  var t;
+  if(w<44)t=0;
+  else if(w>=EXP*0.8||(v>0.9&&w>COMP*0.6))t=EXP;
+  else if(v<-0.9)t=0;
+  else t=COMP;
+  tween(t);setTimeout(function(){sup=false},60)}
+[edge,side,scrim].forEach(function(el){
+  el.addEventListener("pointerdown",pd);el.addEventListener("pointermove",pm);
+  el.addEventListener("pointerup",pu);el.addEventListener("pointercancel",pu)});
+[side,scrim].forEach(function(el){el.addEventListener("click",function(e){if(sup){e.stopImmediatePropagation();e.preventDefault()}},true)});
+scrim.addEventListener("click",closeM);
+$("#sidetg").addEventListener("click",expandToggle);
+[].forEach.call(document.querySelectorAll("#side .it"),function(b){b.addEventListener("click",function(){go(b.dataset.p);closeM()})});
+document.addEventListener("click",function(e){var b=e.target.closest&&e.target.closest("#navbtn,[data-menu]");if(b)toggleM()});
+
+/* ---- páginas ---- */
+function go(p){cur=p;window.bpPage=p;
+  document.body.dataset.page=p;document.body.classList.toggle("onpage",p!=="home");
+  [].forEach.call(document.querySelectorAll("#side .it"),function(b){var on=b.dataset.p===p;b.classList.toggle("on",on);if(on)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});
+  [["ach","achievements"],["set","settings"]].forEach(function(k){var e=$("#pg-"+k[0]),on=p===k[1];e.classList.toggle("show",on);e.setAttribute("aria-hidden",on?"false":"true")});
+  if(p==="achievements")renderAch();
+  if(p==="settings")renderSet()}
+function games(){try{return JSON.parse(localStorage.getItem("bp_games")||"[]")}catch(e){return[]}}
+
+function renderAch(){
+  $("#ach-body").innerHTML='<div class="cd"><h3>Biblioteca de conquistas</h3><p class="mu">A grade de capas, os filtros e a página de cada jogo chegam na próxima etapa. Nenhuma conquista é exibida antes de existir uma fonte real de dados.</p><div class="rw"><span>Jogos na sua biblioteca</span><b>'+games().length+'</b></div><div class="rw"><span>Estado</span><span class="tag">Pendente · etapa 2</span></div></div>'}
+
+function tag(t,ok){return'<span class="tag'+(ok?" ok":"")+'">'+esc(t)+'</span>'}
+function pend(n){return'<span class="tag">Pendente · etapa '+n+'</span>'}
+function renderSet(){
+  var sg=!!localStorage.getItem("bp_key"),tw=!!(localStorage.getItem("bp_tid")&&localStorage.getItem("bp_tsec"));
+  var fn="";try{if(window.Native)fn=Native.folderName()}catch(e){}
+  $("#set-body").innerHTML=
+  '<div class="cd"><h3>Geral</h3><label class="rw"><span>Partículas animadas</span><input type="checkbox" class="tg" id="s-fx"'+(window.bpFx!==false?" checked":"")+'></label><div class="rw"><span>Idioma, tema e inicialização</span>'+pend(3)+'</div></div>'+
+  '<div class="cd"><h3>Conquistas</h3><div class="rw"><span>Leitura, sincronização e leitores</span>'+pend("5 a 7")+'</div></div>'+
+  '<div class="cd"><h3>Contas e integrações</h3><div class="rw"><span>Steam</span>'+pend(6)+'</div><div class="rw"><span>Xbox e Hydra</span>'+pend(8)+'</div></div>'+
+  '<div class="cd"><h3>APIs e credenciais</h3><div class="rw"><span>SteamGridDB</span>'+tag(sg?"Configurada":"Não configurada",sg)+'</div><div class="rw"><span>Twitch (IGDB)</span>'+tag(tw?"Configurada":"Não configurada",tw)+'</div><button class="bt" id="s-keys">Configurar chaves</button></div>'+
+  '<div class="cd"><h3>Jogos e armazenamento</h3><div class="rw"><span>Jogos na biblioteca</span><b>'+games().length+'</b></div><div class="rw"><span>Pasta de ROMs</span>'+tag(fn||"Não definida")+'</div><button class="bt" id="s-lib">Importar apps e buscar capas</button></div>'+
+  '<div class="cd"><h3>Notificações</h3><div class="rw"><span>Desbloqueios, sincronizações e alertas</span>'+pend(7)+'</div></div>'+
+  '<div class="cd"><h3>Privacidade e segurança</h3><div class="rw"><span>Dados locais, backup e exportação</span>'+pend(4)+'</div></div>'+
+  '<div class="cd"><h3>Sobre</h3><div class="rw"><span>Versão</span><b>1.1</b></div><div class="rw"><span>Etapa atual</span><span>1 de 8 · navegação lateral</span></div></div>';
+  $("#s-fx").onchange=function(){window.bpFx=this.checked;try{localStorage.setItem("bp_fx",this.checked?"1":"0")}catch(e){}};
+  $("#s-keys").onclick=$("#s-lib").onclick=function(){$("#mn").click()}}
+try{new MutationObserver(function(){var m=$("#msheet");if(m&&!m.classList.contains("open")&&cur==="settings")renderSet()}).observe($("#msheet"),{attributes:true,attributeFilter:["class"]})}catch(e){}
+
+/* ---- botão voltar do Android ---- */
+window.onBack=function(){
+  var ids=["csheet","lsheet","msheet","sheet"];
+  for(var i=0;i<ids.length;i++){var e=document.getElementById(ids[i]);if(e&&e.classList.contains("open")){e.classList.remove("open");return true}}
+  if(w>4){closeM();return true}
+  if(cur!=="home"){go("home");return true}
+  return false};
+
+setW(0);go("home");
+})();
 EOF_FILE
