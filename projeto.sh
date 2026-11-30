@@ -1,6 +1,6 @@
 #!/bin/bash
 set -e
-mkdir -p app/src/main/java/com/meu/launcher app/src/main/assets/css app/src/main/assets/js
+mkdir -p app/src/main/java/com/meu/launcher app/src/main/assets/css app/src/main/assets/js app/src/main/res/values app/src/main/res/drawable app/src/main/res/mipmap-anydpi-v26 app/src/main/res/mipmap-anydpi
 cat > settings.gradle.kts <<'EOF_FILE'
 pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
 dependencyResolutionManagement { repositories { google(); mavenCentral() } }
@@ -25,8 +25,22 @@ android {
         applicationId = "com.meu.launcher"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 7
+        versionName = "alpha0.0.7"
+    }
+    signingConfigs {
+        create("vortex") {
+            storeFile = file("vortex.p12")
+            storeType = "pkcs12"
+            storePassword = "vortexkey2026"
+            keyAlias = "vortex"
+            keyPassword = "vortexkey2026"
+        }
+    }
+    buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("vortex")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -40,7 +54,7 @@ cat > app/src/main/AndroidManifest.xml <<'EOF_FILE'
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
-    <application android:label="Launcher" android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+    <application android:label="VORTEX" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
         <activity android:name=".MainActivity" android:exported="true"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:launchMode="singleTask">
@@ -354,6 +368,11 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun version(): String {
+            return try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
+        }
+
+        @JavascriptInterface
         fun folderName(): String {
             val t = prefs.getString("roms", null) ?: return ""
             try {
@@ -616,7 +635,7 @@ input[type=range]{width:100%}
 <div id="app">
   <div class="top">
     <button class="mbtn" id="navbtn" aria-label="Abrir menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z"/></svg></button>
-    <span class="logo">Minha biblioteca</span>
+    <span class="logo"><b>VORTEX</b><small id="ver"></small></span>
     <span id="clock">--:--</span>
     <span class="bat"><i><b id="bl"></b></i></span>
     <button class="avatar" id="mn" aria-label="Menu">☰</button>
@@ -887,6 +906,8 @@ render();
 EOF_FILE
 cat > app/src/main/assets/css/nav.css <<'EOF_FILE'
 /* Navegação lateral, páginas e Settings (Etapa 1) */
+.logo b{letter-spacing:3px;font-size:16px;font-weight:800;color:var(--tx)}
+.logo small{margin-left:8px;font-size:10px;font-weight:700;letter-spacing:.5px;color:var(--mu)}
 .mbtn{width:40px;height:40px;border:0;border-radius:12px;background:rgba(255,255,255,.12);color:#fff;display:grid;place-items:center;flex:none;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);transition:transform .12s,background .2s}
 .mbtn svg{width:22px;height:22px;fill:currentColor}
 .mbtn:active{transform:scale(.92);background:rgba(255,255,255,.22)}
@@ -942,6 +963,8 @@ var side=$("#side"),scrim=$("#scrim"),edge=$("#edge");
 var rmo=false;try{rmo=matchMedia("(prefers-reduced-motion: reduce)").matches}catch(e){}
 try{window.bpFx=localStorage.getItem("bp_fx")!=="0"}catch(e){window.bpFx=true}
 window.bpPage="home";
+try{window.bpVer=(window.Native&&Native.version())||"alpha0.0.7"}catch(e){window.bpVer="alpha0.0.7"}
+var vEl=$("#ver");if(vEl)vEl.textContent=window.bpVer;
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
 
 /* ---- painel: largura controlada (0 = fechado, 76 = só ícones, 244 = completo) ---- */
@@ -1017,7 +1040,7 @@ function renderSet(){
   '<div class="cd"><h3>Jogos e armazenamento</h3><div class="rw"><span>Jogos na biblioteca</span><b>'+games().length+'</b></div><div class="rw"><span>Pasta de ROMs</span>'+tag(fn||"Não definida")+'</div><button class="bt" id="s-lib">Importar apps e buscar capas</button></div>'+
   '<div class="cd"><h3>Notificações</h3><div class="rw"><span>Desbloqueios, sincronizações e alertas</span>'+pend(7)+'</div></div>'+
   '<div class="cd"><h3>Privacidade e segurança</h3><div class="rw"><span>Dados locais, backup e exportação</span>'+pend(4)+'</div></div>'+
-  '<div class="cd"><h3>Sobre</h3><div class="rw"><span>Versão</span><b>1.1</b></div><div class="rw"><span>Etapa atual</span><span>1 de 8 · navegação lateral</span></div></div>';
+  '<div class="cd"><h3>Sobre</h3><div class="rw"><span>Versão</span><b>'+esc(window.bpVer)+'</b></div><div class="rw"><span>Aplicativo</span><span>VORTEX</span></div><div class="rw"><span>Etapa atual</span><span>1 de 8 · navegação lateral</span></div></div>';
   $("#s-fx").onchange=function(){window.bpFx=this.checked;try{localStorage.setItem("bp_fx",this.checked?"1":"0")}catch(e){}};
   $("#s-keys").onclick=$("#s-lib").onclick=function(){$("#mn").click()}}
 try{new MutationObserver(function(){var m=$("#msheet");if(m&&!m.classList.contains("open")&&cur==="settings")renderSet()}).observe($("#msheet"),{attributes:true,attributeFilter:["class"]})}catch(e){}
@@ -1033,3 +1056,103 @@ window.onBack=function(){
 setW(0);go("home");
 })();
 EOF_FILE
+cat > app/src/main/res/values/colors.xml <<'EOF_FILE'
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="vortex_bg">#0B1118</color>
+</resources>
+EOF_FILE
+cat > app/src/main/res/drawable/ic_vortex_fg.xml <<'EOF_FILE'
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M82.1,34.8 L79.5,32.0 L76.6,29.6 L73.5,27.5 L70.2,25.8 L66.8,24.6 L63.3,23.7 L59.8,23.2 L56.3,23.1 L52.8,23.4 L49.5,24.2 L46.2,25.2 L43.2,26.6 L40.4,28.4 L37.8,30.4 L35.5,32.6 L33.5,35.1 L31.9,37.7 L30.5,40.5 L29.5,43.4 L28.9,46.3 L28.6,49.2 L28.6,52.1 L28.9,55.0 L29.6,57.7 L30.5,60.3 L31.8,62.8 L33.3,65.0 L35.0,67.0 L36.8,68.8 L38.9,70.3 L41.1,71.6 L43.3,72.6 L45.6,73.3 L48.0,73.7 L50.3,73.9 L52.6,73.7 L54.8,73.3 L56.9,72.7 L58.8,71.9 L60.6,70.8 L62.3,69.6 L63.7,68.2 L65.0,66.7 L66.0,65.1 L66.8,63.4 L67.4,61.7 L67.8,60.0 L67.9,58.3 L67.9,56.6 L67.7,55.0 L67.2,53.5 L66.6,52.1 L65.9,50.8 L65.0,49.7 L64.0,48.7 L63.0,47.8 L61.9,47.2 L60.7,46.7 L59.6,46.4 L58.5,46.3 L57.4,46.3 L56.3,46.4 L55.4,46.7 L54.5,47.2 L53.8,47.7 L53.1,48.3 L52.7,49.0 L52.3,49.8 L52.2,50.6 L52.3,51.5"
+        android:strokeColor="#1a9fff"
+        android:strokeWidth="6.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000"/>
+    <path
+        android:pathData="M56.6,87.9 L60.3,87.0 L63.9,85.8 L67.2,84.1 L70.3,82.1 L73.1,79.8 L75.6,77.2 L77.8,74.4 L79.6,71.4 L81.1,68.2 L82.1,65.0 L82.8,61.7 L83.1,58.3 L83.0,55.0 L82.6,51.8 L81.8,48.7 L80.6,45.7 L79.2,43.0 L77.4,40.4 L75.4,38.1 L73.2,36.1 L70.9,34.3 L68.3,32.9 L65.7,31.8 L63.0,31.0 L60.3,30.5 L57.5,30.4 L54.8,30.5 L52.2,31.0 L49.7,31.7 L47.4,32.7 L45.2,34.0 L43.2,35.4 L41.5,37.1 L40.0,38.9 L38.7,40.8 L37.6,42.9 L36.9,45.0 L36.4,47.1 L36.1,49.2 L36.1,51.3 L36.4,53.4 L36.8,55.3 L37.5,57.1 L38.4,58.8 L39.4,60.4 L40.6,61.8 L41.9,62.9 L43.3,63.9 L44.8,64.7 L46.3,65.3 L47.8,65.7 L49.4,65.9 L50.8,65.9 L52.3,65.7 L53.6,65.4 L54.8,64.9 L56.0,64.2 L56.9,63.5 L57.8,62.6 L58.5,61.7 L59.0,60.8 L59.4,59.8 L59.6,58.8 L59.7,57.8 L59.6,56.9 L59.3,56.1 L59.0,55.3 L58.5,54.7 L57.8,54.1 L57.0,53.8"
+        android:strokeColor="#7a3cff"
+        android:strokeWidth="6.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000"/>
+    <path
+        android:pathData="M23.3,39.3 L22.2,42.9 L21.6,46.7 L21.3,50.4 L21.5,54.1 L22.1,57.6 L23.1,61.1 L24.4,64.4 L26.1,67.5 L28.1,70.3 L30.4,72.9 L33.0,75.1 L35.7,77.0 L38.6,78.6 L41.6,79.8 L44.7,80.7 L47.8,81.2 L51.0,81.3 L54.0,81.1 L57.0,80.5 L59.9,79.6 L62.6,78.4 L65.1,77.0 L67.4,75.2 L69.4,73.3 L71.2,71.2 L72.7,68.9 L73.9,66.5 L74.8,64.0 L75.4,61.5 L75.7,58.9 L75.7,56.4 L75.4,54.0 L74.9,51.6 L74.1,49.4 L73.1,47.3 L71.8,45.4 L70.4,43.7 L68.8,42.2 L67.1,40.9 L65.3,39.8 L63.4,39.0 L61.4,38.5 L59.5,38.1 L57.6,38.0 L55.8,38.2 L54.0,38.5 L52.3,39.1 L50.7,39.8 L49.3,40.7 L48.0,41.7 L46.9,42.8 L46.0,44.0 L45.3,45.3 L44.7,46.6 L44.4,48.0 L44.2,49.3 L44.2,50.6 L44.3,51.8 L44.6,53.0 L45.1,54.0 L45.6,55.0 L46.3,55.8 L47.0,56.4 L47.8,57.0 L48.7,57.4 L49.5,57.6 L50.4,57.6 L51.2,57.5 L52.0,57.3 L52.7,56.7"
+        android:strokeColor="#35e0c2"
+        android:strokeWidth="6.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000"/>
+    <path
+        android:pathData="M49.8,54 a4.2,4.2 0 1,0 8.4,0 a4.2,4.2 0 1,0 -8.4,0"
+        android:fillColor="#FFFFFF"/>
+</vector>
+EOF_FILE
+cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'EOF_FILE'
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/vortex_bg"/>
+    <foreground android:drawable="@drawable/ic_vortex_fg"/>
+    <monochrome android:drawable="@drawable/ic_vortex_fg"/>
+</adaptive-icon>
+EOF_FILE
+cat > app/src/main/res/mipmap-anydpi/ic_launcher.xml <<'EOF_FILE'
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/vortex_bg"/>
+    <item android:drawable="@drawable/ic_vortex_fg"/>
+</layer-list>
+EOF_FILE
+base64 -d > app/vortex.p12 <<'EOF_B64'
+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
+ma61CIg4AAIDAYag
+EOF_B64
