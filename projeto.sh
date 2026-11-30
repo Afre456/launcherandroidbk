@@ -68,7 +68,10 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import android.net.Uri
+import android.os.Build
 import android.provider.DocumentsContract
+import android.view.View
+import android.view.WindowManager
 import android.os.Bundle
 import android.util.Base64
 import android.webkit.JsResult
@@ -89,6 +92,12 @@ class MainActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        if (Build.VERSION.SDK_INT >= 28) {
+            val lp = window.attributes
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            window.attributes = lp
+        }
+        hideBars()
         web = WebView(this)
         setContentView(web)
         web.settings.javaScriptEnabled = true
@@ -112,6 +121,43 @@ class MainActivity : Activity() {
         web.loadUrl("file:///android_asset/index.html")
     }
 
+    val prefs by lazy { getSharedPreferences("l", MODE_PRIVATE) }
+
+    fun hideBars() {
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+    }
+
+    override fun onWindowFocusChanged(f: Boolean) {
+        super.onWindowFocusChanged(f)
+        if (f) hideBars()
+    }
+
+    fun idToPath(auth: String?, id: String): String {
+        if (auth == "com.android.externalstorage.documents") {
+            val p = id.split(":", limit = 2)
+            if (p.size == 2) return if (p[0] == "primary") "/storage/emulated/0/" + p[1] else "/storage/" + p[0] + "/" + p[1]
+        }
+        return ""
+    }
+
+    fun walk(tree: Uri, docId: String, depth: Int, out: JSONArray) {
+        val kids = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId)
+        val cols = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE)
+        contentResolver.query(kids, cols, null, null, null)?.use { c ->
+            while (c.moveToNext()) {
+                val id = c.getString(0)
+                val nm = c.getString(1)
+                if (c.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR) {
+                    if (depth < 2) walk(tree, id, depth + 1, out)
+                } else {
+                    out.put(JSONObject().put("name", nm).put("uri", DocumentsContract.buildDocumentUriUsingTree(tree, id).toString()).put("path", idToPath(tree.authority, id)))
+                }
+            }
+        }
+    }
+
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         if (req == 1) {
             chooser?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res, data))
@@ -123,6 +169,13 @@ class MainActivity : Activity() {
                 val nm = Uri.decode(u.lastPathSegment ?: "jogo").substringAfterLast('/').substringAfterLast(':')
                 val js = "window.onRom(" + JSONObject.quote(u.toString()) + "," + JSONObject.quote(toPath(u)) + "," + JSONObject.quote(nm) + ")"
                 web.evaluateJavascript(js, null)
+            }
+        } else if (req == 3) {
+            val u = data?.data
+            if (res == RESULT_OK && u != null) {
+                try { contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (e: Exception) {}
+                prefs.edit().putString("roms", u.toString()).apply()
+                web.evaluateJavascript("window.onFolder()", null)
             }
         } else super.onActivityResult(req, res, data)
     }
@@ -187,10 +240,40 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun folderName(): String {
+            val t = prefs.getString("roms", null) ?: return ""
+            try {
+                val n = DocumentsContract.getTreeDocumentId(Uri.parse(t)).substringAfterLast('/').substringAfterLast(':')
+                return if (n.isEmpty()) "ROMs" else n
+            } catch (e: Exception) {
+                return "ROMs"
+            }
+        }
+
+        @JavascriptInterface
+        fun pickFolder() {
+            runOnUiThread {
+                val i = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                startActivityForResult(i, 3)
+            }
+        }
+
+        @JavascriptInterface
+        fun listRoms(): String {
+            val out = JSONArray()
+            val t = prefs.getString("roms", null) ?: return "[]"
+            val tree = Uri.parse(t)
+            try { walk(tree, DocumentsContract.getTreeDocumentId(tree), 0, out) } catch (e: Exception) {}
+            return out.toString()
+        }
+
+        @JavascriptInterface
         fun pickRom() {
             runOnUiThread {
                 val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                val t = prefs.getString("roms", null)
+                if (t != null && Build.VERSION.SDK_INT >= 26) i.putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse(t))
                 startActivityForResult(i, 2)
             }
         }
@@ -198,17 +281,35 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun launchEmu(pkg: String, mode: String, uri: String, path: String, comp: String, extra: String): String {
             try {
-                val i: Intent
+                if (packageManager.getLaunchIntentForPackage(pkg) == null) return "emulador não instalado (" + pkg + ")"
                 if (mode == "extra") {
                     if (path.isEmpty() || comp.isEmpty() || extra.isEmpty()) return "caminho, classe ou extra vazio"
-                    i = Intent(Intent.ACTION_MAIN).setClassName(pkg, comp).putExtra(extra, path)
-                } else {
-                    i = Intent(Intent.ACTION_VIEW).setData(Uri.parse(uri)).setPackage(pkg)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    val i = Intent(Intent.ACTION_MAIN).setClassName(pkg, comp).putExtra(extra, path)
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(i)
+                    return "ok"
                 }
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                startActivity(i)
-                return "ok"
+                val u = Uri.parse(uri)
+                val t = contentResolver.getType(u) ?: "application/octet-stream"
+                val cn = packageManager.getLaunchIntentForPackage(pkg)?.component
+                val tries = ArrayList<Intent>()
+                tries.add(Intent(Intent.ACTION_VIEW).setData(u).setPackage(pkg))
+                tries.add(Intent(Intent.ACTION_VIEW).setDataAndType(u, t).setPackage(pkg))
+                if (cn != null) {
+                    tries.add(Intent(Intent.ACTION_VIEW).setData(u).setComponent(cn))
+                    tries.add(Intent(Intent.ACTION_VIEW).setDataAndType(u, t).setComponent(cn))
+                }
+                var err = "erro"
+                for (x in tries) {
+                    x.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    try {
+                        startActivity(x)
+                        return "ok"
+                    } catch (e: Exception) {
+                        err = e.message ?: "erro"
+                    }
+                }
+                return err
             } catch (e: Exception) {
                 return e.message ?: "erro"
             }
@@ -224,7 +325,7 @@ class MainActivity : Activity() {
                     if (s.length() == 0) err = "sem resultado" else {
                         val gid = s.getJSONObject(0).getInt("id")
                         val g = JSONObject(http("https://www.steamgriddb.com/api/v2/grids/game/" + gid + "?dimensions=600x900", key)).getJSONArray("data")
-                        if (g.length() > 0) c = img(g.getJSONObject(0).getString("url"), 420) else err = "sem capa"
+                        if (g.length() > 0) c = img(g.getJSONObject(0).getString("url"), 520) else err = "sem capa"
                     }
                 } catch (e: Exception) {
                     err = e.message ?: "erro"
@@ -254,7 +355,7 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
 .shade{position:fixed;inset:0;background:linear-gradient(180deg,rgba(8,12,18,.55) 0%,rgba(8,12,18,.1) 30%,rgba(8,12,18,.75) 65%,rgba(8,12,18,.97) 100%)}
 canvas{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
 #app{position:relative;height:100%;display:flex;flex-direction:column;padding:0 0 10px}
-.top{display:flex;align-items:center;justify-content:flex-end;gap:16px;padding:12px 18px;font-size:15px;font-weight:600}
+.top{display:flex;align-items:center;justify-content:flex-end;gap:16px;padding:12px 18px;font-size:15px;font-weight:600;position:relative;z-index:6}
 .top .logo{margin-right:auto;font-size:15px;letter-spacing:.3px;color:var(--mu)}
 .bat{display:flex;align-items:center;gap:6px}
 .bat i{width:26px;height:12px;border:2px solid var(--tx);border-radius:3px;position:relative;display:block}
@@ -263,7 +364,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
 .avatar{width:34px;height:34px;border-radius:8px;background:linear-gradient(135deg,var(--ac),#7a3cff);display:grid;place-items:center;font-size:18px;border:0;color:#fff}
 .mid{flex:1;display:flex;flex-direction:column;justify-content:flex-end;min-height:0}
 .sect{padding:0 22px 8px;font-size:15px;font-weight:700;color:var(--tx);opacity:.9}
-#row{display:flex;align-items:center;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding:26px calc(50vw - var(--cw)/2);scrollbar-width:none;-webkit-overflow-scrolling:touch;--cw:clamp(96px,22vh,170px)}
+#row{display:flex;align-items:center;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding:52px calc(50vw - var(--cw)/2);margin:-30px 0;scrollbar-width:none;-webkit-overflow-scrolling:touch;--cw:clamp(96px,22vh,170px)}
 #row::-webkit-scrollbar{display:none}
 .card{flex:0 0 var(--cw);height:calc(var(--cw)*1.5);border-radius:6px;background-size:cover;background-position:center;scroll-snap-align:center;position:relative;overflow:hidden;transform:scale(.88);opacity:.72;transition:transform .16s cubic-bezier(.2,.8,.2,1),opacity .16s,box-shadow .16s;box-shadow:0 6px 18px rgba(0,0,0,.5)}
 .card.sel{transform:scale(1.14);opacity:1;box-shadow:0 0 0 3px #fff,0 0 28px 4px var(--ac),0 14px 30px rgba(0,0,0,.6);z-index:2}
@@ -282,10 +383,10 @@ canvas{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
 .tabs button{background:none;border:0;color:inherit;font:inherit;padding:6px 4px;border-bottom:2px solid transparent;transition:color .2s,border-color .2s}
 .tabs button.on{color:var(--tx);border-color:var(--ac)}
 .hint{text-align:center;font-size:11px;color:var(--mu);opacity:.7;padding-bottom:4px}
-#sheet,#msheet{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:flex-end;justify-content:center;opacity:0;pointer-events:none;transition:opacity .25s;z-index:10}
-#sheet.open,#msheet.open{opacity:1;pointer-events:auto}
+#sheet,#msheet,#lsheet{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:flex-end;justify-content:center;opacity:0;pointer-events:none;transition:opacity .25s;z-index:10}
+#sheet.open,#msheet.open,#lsheet.open{opacity:1;pointer-events:auto}
 .panel{width:min(520px,100%);max-height:92%;overflow:auto;background:#141c27;border-radius:16px 16px 0 0;padding:18px 18px calc(18px + env(safe-area-inset-bottom,0px));transform:translateY(100%);transition:transform .35s cubic-bezier(.2,.8,.2,1);user-select:text}
-#sheet.open .panel,#msheet.open .panel{transform:none}
+#sheet.open .panel,#msheet.open .panel,#lsheet.open .panel{transform:none}
 .panel h3{margin:0 0 12px;font-size:18px}
 label{display:block;font-size:12px;color:var(--mu);margin:12px 0 5px}
 input[type=text]{width:100%;padding:12px;border-radius:8px;border:1px solid #2b3a4e;background:#0d141d;color:var(--tx);font-size:16px}
@@ -297,9 +398,9 @@ input[type=range]{width:100%}
 .acts button{flex:1;padding:13px;border-radius:8px;border:0;font-size:15px;font-weight:700}
 .b-s{background:var(--ac);color:#fff}.b-c{background:#243244;color:var(--tx)}.b-d{background:#5a1f26;color:#ffb3ba;flex:0 0 auto!important}
 .small{font-size:12px;color:var(--mu);margin-top:8px;line-height:1.4}
-#toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom,0px));transform:translate(-50%,20px);background:#1d2836;padding:10px 16px;border-radius:20px;font-size:14px;opacity:0;transition:.3s;z-index:20;pointer-events:none}
+#toast{position:fixed;left:50%;top:calc(60px + env(safe-area-inset-top,0px));transform:translate(-50%,-12px);max-width:70vw;background:#1d2836;padding:9px 16px;border-radius:18px;font-size:13px;line-height:1.3;text-align:center;opacity:0;transition:.25s;z-index:30;pointer-events:none}
 #toast.on{opacity:1;transform:translate(-50%,0)}
-@media (orientation:landscape) and (max-height:480px){.top{padding:6px 16px}#row{--cw:clamp(80px,26vh,130px);padding-block:18px}.info{min-height:64px}.hint{display:none}.tabs{padding:4px 0}}
+@media (orientation:landscape) and (max-height:520px){.top{padding:6px 18px}.sect,.hint{display:none}#row{--cw:clamp(90px,40vh,210px);padding-block:48px;margin-block:-30px}.info{min-height:60px}.tabs{position:fixed;top:calc(10px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);padding:0;gap:22px;z-index:7}}
 @media (prefers-reduced-motion:reduce){*{transition-duration:.01s!important;animation-duration:.01s!important}}
 .ico{width:56%;border-radius:22%;box-shadow:0 6px 18px rgba(0,0,0,.5)}
 .apps{max-height:40vh;overflow:auto;margin-top:10px}
@@ -308,12 +409,18 @@ input[type=range]{width:100%}
 .ap span{flex:1}
 .sel{width:100%;padding:12px;border-radius:8px;border:1px solid #2b3a4e;background:#0d141d;color:var(--tx);font-size:16px}
 #fadv input{margin-top:8px}
+.ap{cursor:pointer}
+.nav{position:fixed;top:50%;transform:translateY(-50%);width:46px;height:68px;border:0;border-radius:12px;background:rgba(0,0,0,.4);color:#fff;font-size:34px;line-height:1;z-index:6;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);transition:transform .12s,background .2s}
+.nav:active{transform:translateY(-50%) scale(.9);background:rgba(0,0,0,.65)}
+.nav.l{left:calc(8px + env(safe-area-inset-left,0px))}
+.nav.r{right:calc(8px + env(safe-area-inset-right,0px))}
 </style>
 </head>
 <body>
 <div class="bg" id="b0"></div><div class="bg" id="b1"></div>
 <div class="shade"></div>
 <canvas id="fx"></canvas>
+<button class="nav l" id="bprev" aria-label="Jogo anterior">‹</button><button class="nav r" id="bnext" aria-label="Próximo jogo">›</button>
 <div id="app">
   <div class="top">
     <span class="logo">Minha biblioteca</span>
@@ -338,6 +445,7 @@ input[type=range]{width:100%}
   <div class="row2" style="margin-top:12px"><button class="fbtn" id="bc">Escolher capa</button><button class="fbtn" id="bb">Escolher fundo</button></div>
   <label>Emulador (opcional)</label>
   <select id="fe" class="sel"><option value="">Nenhum (abrir o app normal)</option><option value="ppsspp">PPSSPP (PSP)</option><option value="nether">NetherSX2 / AetherSX2 (PS2)</option><option value="duck">DuckStation (PS1)</option><option value="custom">Outro emulador</option></select>
+  <button class="fbtn" id="be" style="width:100%;margin-top:8px">Escolher emulador instalado</button>
   <input type="text" id="fep" placeholder="Pacote do emulador" autocomplete="off" autocapitalize="off" spellcheck="false" style="margin-top:8px">
   <button class="fbtn" id="br" style="width:100%;margin-top:8px">Escolher disco/jogo</button>
   <select id="fem" class="sel" style="margin-top:8px"><option value="view">Abrir o arquivo no emulador (padrão)</option><option value="extra">Enviar o caminho do arquivo (avançado)</option></select>
@@ -357,6 +465,13 @@ input[type=range]{width:100%}
   <div class="apps" id="al" style="display:none"></div>
   <div class="acts"><button class="b-c" id="mx">Fechar</button><button class="b-s" id="ma" style="display:none">Adicionar selecionados</button></div>
 </div></div>
+<div id="lsheet"><div class="panel">
+  <h3 id="lt"></h3>
+  <input type="text" id="lf" placeholder="Filtrar" autocomplete="off">
+  <div class="apps" id="ll" style="max-height:44vh"></div>
+  <div class="acts" id="lb"></div>
+  <div class="acts"><button class="b-c" id="lx">Fechar</button></div>
+</div></div>
 <div id="toast"></div>
 <script>
 (function(){
@@ -365,7 +480,7 @@ var games=load(),tab='rec',sel=null,editing=null,tmp={},hue=205,layer=0;
 function seed(){return [["Exemplo: Ação",205],["Exemplo: Aventura",150],["Exemplo: Corrida",30],["Exemplo: Puzzle",290],["Exemplo: RPG",350]].map(function(a,i){return{id:"g"+i,name:a[0],pkg:"",hue:a[1],cover:"",bg:"",fav:i<2,last:0,plays:0}})}
 function load(){try{var v=JSON.parse(localStorage.getItem("bp_games"));if(Array.isArray(v)&&v.length)return v}catch(e){}return window.Native?[]:seed()}
 function save(){try{localStorage.setItem("bp_games",JSON.stringify(games))}catch(e){toast("Sem espaço para salvar a imagem")}}
-function toast(m){var t=$("#toast");t.textContent=m;t.classList.add("on");clearTimeout(toast.h);toast.h=setTimeout(function(){t.classList.remove("on")},2200)}
+function toast(m){var t=$("#toast");t.textContent=String(m).slice(0,140);t.classList.add("on");clearTimeout(toast.h);toast.h=setTimeout(function(){t.classList.remove("on")},3200)}
 function list(){var l=games.slice();if(tab==="rec")l.sort(function(a,b){return(b.last||0)-(a.last||0)});else if(tab==="fav")l=l.filter(function(g){return g.fav});else l.sort(function(a,b){return a.name.localeCompare(b.name)});return l}
 function grad(h){return"linear-gradient(160deg,hsl("+h+" 70% 48%),hsl("+((h+50)%360)+" 60% 14%))"}
 function render(){
@@ -423,8 +538,8 @@ function closeEdit(){$("#sheet").classList.remove("open")}
 $("#bx").onclick=closeEdit;$("#sheet").addEventListener("click",function(e){if(e.target.id==="sheet")closeEdit()});
 $("#bc").onclick=function(){$("#fc").click()};$("#bb").onclick=function(){$("#fg").click()};
 function shrink(file,mw,mh,cb){var r=new FileReader();r.onload=function(){var im=new Image();im.onload=function(){var k=Math.min(1,mw/im.width,mh/im.height),c=document.createElement("canvas");c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext("2d").drawImage(im,0,0,c.width,c.height);cb(c.toDataURL("image/jpeg",.8))};im.src=r.result};r.readAsDataURL(file)}
-$("#fc").onchange=function(){var f=this.files[0];if(f)shrink(f,420,630,function(d){tmp.cover=d;$("#bc").textContent="Capa pronta ✓";$("#bc").classList.add("ok")})};
-$("#fg").onchange=function(){var f=this.files[0];if(f)shrink(f,1000,1000,function(d){tmp.bg=d;$("#bb").textContent="Fundo pronto ✓";$("#bb").classList.add("ok")})};
+$("#fc").onchange=function(){var f=this.files[0];if(f)shrink(f,520,780,function(d){tmp.cover=d;$("#bc").textContent="Capa pronta ✓";$("#bc").classList.add("ok")})};
+$("#fg").onchange=function(){var f=this.files[0];if(f)shrink(f,1500,1500,function(d){tmp.bg=d;$("#bb").textContent="Fundo pronto ✓";$("#bb").classList.add("ok")})};
 $("#bs").onclick=function(){var n=$("#fn").value.trim();if(!n){toast("Dê um nome ao jogo");return}
   var g=editing?find(editing):{id:"g"+Date.now(),plays:0,last:0,cover:"",bg:""};
   g.name=n;g.pkg=$("#fp").value.trim();g.hue=+$("#fh").value;g.fav=$("#ff").checked;
@@ -476,7 +591,35 @@ function showAdv(){$("#fadv").style.display=$("#fem").value==="extra"?"block":"n
 function fillEmu(g){var e=g.emu||{};$("#fe").value=e.preset||"";$("#fep").value=e.pkg||"";$("#fem").value=e.mode||"view";$("#fec").value=e.comp||"";$("#fex").value=e.extra||"";tmp.rom=g.rom||null;$("#br").textContent=g.rom?"Jogo: "+g.rom.name+" ✓":"Escolher disco/jogo";showAdv()}
 $("#fe").onchange=function(){var p=PRE[this.value];if(p){$("#fep").value=p.pkg;$("#fem").value=p.mode;$("#fec").value=p.comp;$("#fex").value=p.extra}showAdv()};
 $("#fem").onchange=showAdv;
-$("#br").onclick=function(){if(!isApp){toast("Disponível só no app Android");return}Native.pickRom()};
+function openList(title,items,pick,btns){
+  $("#lt").textContent=title;$("#lf").value="";
+  var bx=$("#lb");bx.innerHTML="";
+  (btns||[]).forEach(function(b){var e=document.createElement("button");e.className="b-c";e.textContent=b.t;e.onclick=b.f;bx.appendChild(e)});
+  function draw(){var f=$("#lf").value.toLowerCase(),l=$("#ll");l.innerHTML="";
+    var sh=items.filter(function(i){return i.n.toLowerCase().indexOf(f)>-1});
+    if(!sh.length){l.innerHTML='<div class="small">Nada encontrado.</div>';return}
+    sh.slice(0,300).forEach(function(i){var r=document.createElement("div");r.className="ap";
+      if(i.i){var im=document.createElement("img");im.alt="";im.src=i.i;r.appendChild(im)}
+      var s=document.createElement("span");s.textContent=i.n;r.appendChild(s);
+      r.onclick=function(){$("#lsheet").classList.remove("open");pick(i)};l.appendChild(r)})}
+  $("#lf").oninput=draw;draw();$("#lsheet").classList.add("open")}
+$("#lx").onclick=function(){$("#lsheet").classList.remove("open")};
+$("#be").onclick=function(){if(!isApp){toast("Disponível só no app Android");return}
+  var a;try{a=JSON.parse(Native.apps())}catch(e){toast("Não foi possível ler os apps");return}
+  a.sort(function(x,y){return x.name.localeCompare(y.name)});
+  openList("Escolha o emulador",a.map(function(x){return{n:x.name,p:x.pkg,i:x.icon}}),function(i){
+    var k="custom";for(var p in PRE)if(PRE[p].pkg===i.p)k=p;
+    $("#fe").value=k;$("#fep").value=i.p;if(PRE[k]){$("#fem").value=PRE[k].mode;$("#fec").value=PRE[k].comp;$("#fex").value=PRE[k].extra}showAdv()})};
+function setRom(r){tmp.rom=r;$("#br").textContent="Jogo: "+r.name+" ✓"}
+$("#br").onclick=function(){if(!isApp){toast("Disponível só no app Android");return}
+  var fn=Native.folderName();if(!fn){Native.pickFolder();return}
+  var r;try{r=JSON.parse(Native.listRoms())}catch(e){r=[]}
+  r.sort(function(a,b){return a.name.localeCompare(b.name)});
+  openList("Pasta: "+fn,r.map(function(x){return{n:x.name,u:x.uri,p:x.path}}),function(i){setRom({uri:i.u,path:i.p,name:i.n})},
+    [{t:"Trocar pasta",f:function(){$("#lsheet").classList.remove("open");Native.pickFolder()}},{t:"Arquivo avulso",f:function(){$("#lsheet").classList.remove("open");Native.pickRom()}}])};
+window.onFolder=function(){toast("Pasta salva");$("#br").click()};
+function step(d){var l=list(),i=l.map(function(g){return g.id}).indexOf(sel),j=i+d;if(i<0||j<0||j>=l.length)return;pick(l[j].id,true)}
+$("#bprev").onclick=function(){step(-1)};$("#bnext").onclick=function(){step(1)};
 window.onRom=function(uri,path,name){tmp.rom={uri:uri,path:path,name:name};$("#br").textContent="Jogo: "+name+" ✓"};
 function readEmu(g){var pk=$("#fep").value.trim();g.emu=pk?{preset:$("#fe").value,pkg:pk,mode:$("#fem").value,comp:$("#fec").value.trim(),extra:$("#fex").value.trim()}:null;g.rom=pk?(tmp.rom||null):null}
 if(isApp&&!games.length)setTimeout(function(){$("#mn").click()},400);
