@@ -403,6 +403,19 @@ class MainActivity : Activity() {
                     startActivity(i)
                     return "ok"
                 }
+                if (mode == "exturi") {
+                    val u = Uri.parse(uri)
+                    val auth = u.authority ?: return "endereço inválido"
+                    val id = DocumentsContract.getDocumentId(u)
+                    val parent = if (id.contains('/')) id.substringBeforeLast('/') else id.substringBefore(':') + ":"
+                    val v = DocumentsContract.buildDocumentUriUsingTree(DocumentsContract.buildTreeDocumentUri(auth, parent), id).toString()
+                    val cls = if (comp.isNotEmpty()) comp else (findAct(pkg, ".EmulationActivity") ?: "xyz.aethersx2.android.EmulationActivity")
+                    val key = if (extra.isNotEmpty()) extra else "bootPath"
+                    val i = Intent(Intent.ACTION_MAIN).setClassName(pkg, cls).putExtra(key, v)
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(i)
+                    return "ok"
+                }
                 if (mode == "extra") {
                     if (path.isEmpty() || comp.isEmpty() || extra.isEmpty()) return "caminho, classe ou extra vazio"
                     val i = Intent(Intent.ACTION_MAIN).setClassName(pkg, comp).putExtra(extra, path)
@@ -627,7 +640,7 @@ input[type=range]{width:100%}
   <button class="fbtn" id="be" style="width:100%;margin-top:8px">Escolher emulador instalado</button>
   <input type="text" id="fep" placeholder="Pacote do emulador" autocomplete="off" autocapitalize="off" spellcheck="false" style="margin-top:8px">
   <button class="fbtn" id="br" style="width:100%;margin-top:8px">Escolher disco/jogo</button>
-  <select id="fem" class="sel" style="margin-top:8px"><option value="view">Abrir o arquivo no emulador (padrão)</option><option value="tech">Estilo Yuzu/Eden (Switch)</option><option value="extra">Enviar o caminho do arquivo (avançado)</option></select>
+  <select id="fem" class="sel" style="margin-top:8px"><option value="view">Abrir o arquivo no emulador (padrão)</option><option value="tech">Estilo Yuzu/Eden (Switch)</option><option value="exturi">Enviar o endereço do arquivo (NetherSX2/AetherSX2)</option><option value="extra">Enviar o caminho do arquivo (avançado)</option></select>
   <div id="fadv" style="display:none"><input type="text" id="fec" placeholder="Classe da activity do emulador" autocapitalize="off" spellcheck="false"><input type="text" id="fex" placeholder="Nome do extra (ex.: bootPath)" autocapitalize="off" spellcheck="false"></div>
   </div>
   <label>Cor do jogo</label><input type="range" id="fh" min="0" max="360">
@@ -731,7 +744,7 @@ function launch(){var g=find(sel);if(!g)return;var c=document.querySelector('.ca
   var em=g.emu&&g.emu.pkg&&g.rom&&g.rom.uri;if(!g.pkg&&!em){toast("Abra o editor e informe o pacote ou o emulador");return}
   if(c)c.classList.add("go");g.last=Date.now();g.plays=(g.plays||0)+1;save();toast("Abrindo "+g.name+"…");
   var p=(g.pkg||"").trim();
-  setTimeout(function(){if(c)c.classList.remove("go");if(window.Native){if(em){var md=g.emu.mode||"view";if(md==="view"&&/eden|yuzu|citron|suyu|sudachi|torzu|kenji/i.test(g.emu.pkg))md="tech";var rr=Native.launchEmu(g.emu.pkg,md,g.rom.uri,g.rom.path||"",g.emu.comp||"",g.emu.extra||"");if(rr!=="ok")toast("Emulador: "+rr)}else if(!Native.launch(p))toast("App não encontrado");render();return}
+  setTimeout(function(){if(c)c.classList.remove("go");if(window.Native){if(em){var md=g.emu.mode||"view";if(md==="view"&&/eden|yuzu|citron|suyu|sudachi|torzu|kenji/i.test(g.emu.pkg))md="tech";if(md==="extra"&&/aethersx2/i.test(g.emu.pkg))md="exturi";var rr=Native.launchEmu(g.emu.pkg,md,g.rom.uri,g.rom.path||"",g.emu.comp||"",g.emu.extra||"");if(rr!=="ok")toast("Emulador: "+rr)}else if(!Native.launch(p))toast("App não encontrado");render();return}
     if(/^[a-z][a-z0-9+.-]*:\/\//i.test(p))location.href=p;
     else location.href="intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;package="+p+";end";
     render()},280)}
@@ -792,8 +805,8 @@ function nx(){if(!q.length){$("#ms").textContent="Concluído: "+okc+" de "+tot+"
   var g=find(q[0]);$("#ms").textContent="Buscando "+g.name+" ("+(tot-q.length+1)+"/"+tot+")…";Native.cover(g.id,g.name,localStorage.getItem("bp_key")||"",localStorage.getItem("bp_tid")||"",localStorage.getItem("bp_tsec")||"")}
 window.onCover=function(id,c,err){var g=find(id);if(g&&c){g.cover=c;okc++}q.shift();save();
   if(err&&/chave|credenciais/.test(err)){q=[];$("#ms").textContent="Credenciais inválidas.";return}nx()};
-var PRE={yuzu:{pkg:"dev.eden.eden_emulator",mode:"tech",comp:"",extra:""},ppsspp:{pkg:"org.ppsspp.ppsspp",mode:"view",comp:"",extra:""},nether:{pkg:"xyz.aethersx2.android",mode:"extra",comp:"xyz.aethersx2.android.EmulationActivity",extra:"bootPath"},duck:{pkg:"com.github.stenzek.duckstation",mode:"extra",comp:"com.github.stenzek.duckstation.EmulationActivity",extra:"bootPath"}};
-function showAdv(){$("#fadv").style.display=$("#fem").value==="extra"?"block":"none"}
+var PRE={yuzu:{pkg:"dev.eden.eden_emulator",mode:"tech",comp:"",extra:""},ppsspp:{pkg:"org.ppsspp.ppsspp",mode:"view",comp:"",extra:""},nether:{pkg:"xyz.aethersx2.android",mode:"exturi",comp:"xyz.aethersx2.android.EmulationActivity",extra:"bootPath"},duck:{pkg:"com.github.stenzek.duckstation",mode:"extra",comp:"com.github.stenzek.duckstation.EmulationActivity",extra:"bootPath"}};
+function showAdv(){$("#fadv").style.display=["extra","exturi"].indexOf($("#fem").value)>-1?"block":"none"}
 function fillEmu(g){var e=g.emu||{};$("#fe").value=e.preset||"";$("#fep").value=e.pkg||"";$("#fem").value=e.mode||"view";$("#fec").value=e.comp||"";$("#fex").value=e.extra||"";tmp.rom=g.rom||null;setKind(e.pkg?"emu":"app");$("#br").textContent=g.rom?"Jogo: "+g.rom.name+" ✓":"Escolher disco/jogo";showAdv()}
 $("#fe").onchange=function(){var p=PRE[this.value];if(p){$("#fep").value=p.pkg;$("#fem").value=p.mode;$("#fec").value=p.comp;$("#fex").value=p.extra}showAdv()};
 $("#fem").onchange=showAdv;
@@ -891,10 +904,13 @@ body.onpage #app,body.onpage #fx{visibility:hidden;transition:visibility 0s line
 .stg svg{width:22px;height:22px;fill:currentColor;transform:rotate(180deg);transition:transform .2s}
 #side.exp .stg svg{transform:none}
 .its{flex:1;display:flex;flex-direction:column;justify-content:center;gap:14px}
-.it{width:var(--iw,0px);height:44px;flex:none;border:0;border-radius:22px;background:rgba(255,255,255,.1);color:#e8eef5;display:flex;align-items:center;padding:0;overflow:hidden;transition:background .2s,color .2s}
-.it svg{flex:none;width:24px;height:24px;margin-left:10px;fill:currentColor}
+.it{width:var(--iw,0px);height:44px;flex:none;border:0;border-radius:22px;background:rgba(255,255,255,.1);color:#e8eef5;display:flex;align-items:center;padding:0;overflow:hidden;transition:background .2s,color .2s,height .26s cubic-bezier(.2,.8,.2,1),border-radius .26s,transform .12s}
+.it:active{transform:scale(.97)}
+.it svg{flex:none;width:24px;height:24px;margin-left:10px;fill:currentColor;transition:transform .26s cubic-bezier(.2,.8,.2,1)}
 .it span{margin-left:14px;font-weight:700;font-size:15px;white-space:nowrap;opacity:var(--lab,0)}
-.it.on{background:var(--ac);color:#06121c}
+.it.on{background:var(--ac);color:#06121c;height:54px;border-radius:27px;width:calc(var(--iw,0px) + var(--ex,0px));margin-left:calc(var(--ex,0px) / -2)}
+.it.on svg{transform:scale(1.15);margin-left:calc(10px + var(--ex,0px) / 2)}
+.it.on span{font-size:16px}
 
 .page{position:fixed;inset:0;z-index:8;display:flex;flex-direction:column;background:radial-gradient(120% 80% at 85% 0%,rgba(46,70,120,.35),transparent 60%),#0b1118;transform:translateX(28px);opacity:0;visibility:hidden;overflow:hidden;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);transition:transform .28s cubic-bezier(.2,.8,.2,1),opacity .28s,visibility 0s linear .28s}
 .page.show{transform:none;opacity:1;visibility:visible;transition:transform .28s cubic-bezier(.2,.8,.2,1),opacity .28s,visibility 0s}
@@ -931,7 +947,7 @@ function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{"&":"&amp;
 /* ---- painel: largura controlada (0 = fechado, 76 = só ícones, 244 = completo) ---- */
 function setW(x){w=Math.max(0,Math.min(EXP,x));
   side.style.width=w+"px";side.style.visibility=w>1?"visible":"hidden";
-  side.style.setProperty("--iw",Math.max(0,w-PAD*2)+"px");
+  var iw=Math.max(0,w-PAD*2);side.style.setProperty("--iw",iw+"px");side.style.setProperty("--ex",Math.min(10,iw/4.4)+"px");
   side.style.setProperty("--lab",String(Math.max(0,Math.min(1,(w-COMP)/(EXP-COMP)))));
   side.classList.toggle("exp",w>(COMP+EXP)/2);
   scrim.style.opacity=String(Math.min(1,w/EXP)*0.55);
