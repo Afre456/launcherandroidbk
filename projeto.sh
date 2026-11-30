@@ -22,11 +22,11 @@ android {
     namespace = "com.meu.launcher"
     compileSdk = 34
     defaultConfig {
-        applicationId = "com.meu.launcher"
+        applicationId = "app.vortex.launcher"
         minSdk = 24
         targetSdk = 34
-        versionCode = 7
-        versionName = "alpha0.0.7"
+        versionCode = 8
+        versionName = "alpha0.0.8"
     }
     signingConfigs {
         create("vortex") {
@@ -612,9 +612,9 @@ input[type=range]{width:100%}
 .tabs2 button{flex:1;padding:10px;border-radius:8px;border:0;background:#0d141d;color:var(--mu);font-weight:700;font-size:14px}
 .tabs2 button.on{background:var(--ac);color:#fff}
 .grid{display:grid;gap:8px;margin-top:10px;max-height:50vh;overflow:auto;grid-template-columns:repeat(auto-fill,minmax(104px,1fr))}
-.grid.bg{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}
+.grid.gbg{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}
 .gi{position:relative;border-radius:8px;overflow:hidden;border:2px solid transparent;background:#0d141d;cursor:pointer;aspect-ratio:2/3}
-.grid.bg .gi{aspect-ratio:16/9}
+.grid.gbg .gi{aspect-ratio:16/9}
 .gi img{width:100%;height:100%;object-fit:cover;display:block}
 .gi span{position:absolute;left:4px;bottom:4px;font-size:10px;font-weight:700;padding:2px 6px;border-radius:6px;background:rgba(0,0,0,.65)}
 .gi.busy{opacity:.45}
@@ -868,7 +868,7 @@ $("#bap").onclick=function(){if(!isApp){toast("Disponível só no app Android");
   var a;try{a=JSON.parse(Native.apps())}catch(e){toast("Não foi possível ler os apps");return}
   a.sort(function(x,y){return x.name.localeCompare(y.name)});
   openList("Escolha o app",a.map(function(x){return{n:x.name,p:x.pkg,i:x.icon}}),function(i){$("#fp").value=i.p;if(!$("#fn").value.trim())$("#fn").value=i.n})};
-function setTab(k){ckind=k;$("#tc").classList.toggle("on",k==="cover");$("#tb").classList.toggle("on",k==="bg");$("#cg").className="grid"+(k==="bg"?" bg":"")}
+function setTab(k){ckind=k;$("#tc").classList.toggle("on",k==="cover");$("#tb").classList.toggle("on",k==="bg");$("#cg").className="grid"+(k==="bg"?" gbg":"")}
 function runSearch(){
   var sg=localStorage.getItem("bp_key")||"",ti=localStorage.getItem("bp_tid")||"",ts=localStorage.getItem("bp_tsec")||"",hasT=!!(ti&&ts);
   if(!sg&&!hasT){$("#cs").textContent="Configure a chave da Steam ou a da Twitch no menu ☰.";return}
@@ -963,7 +963,7 @@ var side=$("#side"),scrim=$("#scrim"),edge=$("#edge");
 var rmo=false;try{rmo=matchMedia("(prefers-reduced-motion: reduce)").matches}catch(e){}
 try{window.bpFx=localStorage.getItem("bp_fx")!=="0"}catch(e){window.bpFx=true}
 window.bpPage="home";
-try{window.bpVer=(window.Native&&Native.version())||"alpha0.0.7"}catch(e){window.bpVer="alpha0.0.7"}
+try{window.bpVer=(window.Native&&Native.version())||"alpha0.0.8"}catch(e){window.bpVer="alpha0.0.8"}
 var vEl=$("#ver");if(vEl)vEl.textContent=window.bpVer;
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
 
