@@ -63,6 +63,7 @@ package com.meu.launcher
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -82,6 +83,7 @@ import android.webkit.WebView
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.concurrent.thread
@@ -102,6 +104,7 @@ class MainActivity : Activity() {
         setContentView(web)
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
+        web.settings.allowFileAccess = true
         web.addJavascriptInterface(Bridge(), "Native")
         web.webChromeClient = object : WebChromeClient() {
             override fun onJsConfirm(v: WebView, u: String, m: String, r: JsResult): Boolean {
@@ -140,6 +143,101 @@ class MainActivity : Activity() {
             if (p.size == 2) return if (p[0] == "primary") "/storage/emulated/0/" + p[1] else "/storage/" + p[0] + "/" + p[1]
         }
         return ""
+    }
+
+    fun runJs(s: String) {
+        runOnUiThread { web.evaluateJavascript(s, null) }
+    }
+
+    fun post(u: String, h: HashMap<String, String>, body: String): String {
+        val c = URL(u).openConnection() as HttpURLConnection
+        c.requestMethod = "POST"
+        for ((k, v) in h) c.setRequestProperty(k, v)
+        c.connectTimeout = 15000
+        c.readTimeout = 20000
+        c.doOutput = true
+        c.outputStream.use { it.write(body.toByteArray()) }
+        val code = c.responseCode
+        if (code != 200) throw Exception("HTTP " + code + (if (code == 400 || code == 401 || code == 403) " (credenciais inválidas)" else ""))
+        return c.inputStream.bufferedReader().readText()
+    }
+
+    var igdbToken = ""
+    var igdbExp = 0L
+
+    fun igdbAuth(id: String, sec: String): String {
+        if (igdbToken.isNotEmpty() && System.currentTimeMillis() < igdbExp) return igdbToken
+        val r = JSONObject(post("https://id.twitch.tv/oauth2/token?client_id=" + Uri.encode(id) + "&client_secret=" + Uri.encode(sec) + "&grant_type=client_credentials", HashMap(), ""))
+        igdbToken = r.getString("access_token")
+        igdbExp = System.currentTimeMillis() + (r.optLong("expires_in", 3600) - 300) * 1000
+        return igdbToken
+    }
+
+    fun igdbGames(name: String, id: String, sec: String): JSONArray {
+        val tok = igdbAuth(id, sec)
+        val h = HashMap<String, String>()
+        h["Client-ID"] = id
+        h["Authorization"] = "Bearer " + tok
+        h["Accept"] = "application/json"
+        val q = "search \"" + name.replace("\"", " ") + "\"; fields name,cover.image_id,artworks.image_id,screenshots.image_id; limit 6;"
+        return JSONArray(post("https://api.igdb.com/v4/games", h, q))
+    }
+
+    fun igdbItems(kind: String, g: JSONArray): JSONArray {
+        val out = JSONArray()
+        val base = "https://images.igdb.com/igdb/image/upload/t_"
+        for (n in 0 until g.length()) {
+            val o = g.getJSONObject(n)
+            if (kind == "cover") {
+                val c = o.optJSONObject("cover") ?: continue
+                val iid = c.getString("image_id")
+                out.put(JSONObject().put("t", base + "cover_big/" + iid + ".jpg").put("u", base + "cover_big_2x/" + iid + ".jpg"))
+            } else {
+                for (key in arrayOf("artworks", "screenshots")) {
+                    val a = o.optJSONArray(key) ?: continue
+                    for (m in 0 until a.length()) {
+                        val iid = a.getJSONObject(m).getString("image_id")
+                        out.put(JSONObject().put("t", base + "screenshot_med/" + iid + ".jpg").put("u", base + "1080p/" + iid + ".jpg"))
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    fun sgdbItems(kind: String, name: String, key: String): JSONArray {
+        val s = JSONObject(http("https://www.steamgriddb.com/api/v2/search/autocomplete/" + Uri.encode(name), key)).getJSONArray("data")
+        val out = JSONArray()
+        if (s.length() == 0) return out
+        val gid = s.getJSONObject(0).getInt("id")
+        val url = if (kind == "cover") "https://www.steamgriddb.com/api/v2/grids/game/" + gid + "?dimensions=600x900,342x482,660x930" else "https://www.steamgriddb.com/api/v2/heroes/game/" + gid
+        val d = JSONObject(http(url, key)).getJSONArray("data")
+        for (n in 0 until minOf(d.length(), 30)) {
+            val o = d.getJSONObject(n)
+            out.put(JSONObject().put("t", o.optString("thumb", o.getString("url"))).put("u", o.getString("url")))
+        }
+        return out
+    }
+
+    fun saveImg(u: String, w: Int, tag: String): String {
+        val bmp = BitmapFactory.decodeStream(URL(u).openStream()) ?: throw Exception("imagem inválida")
+        val tw = if (bmp.width < w) bmp.width else w
+        val sc = Bitmap.createScaledBitmap(bmp, tw, (bmp.height * tw.toFloat() / bmp.width).toInt(), true)
+        val dir = File(filesDir, "img")
+        dir.mkdirs()
+        val f = File(dir, tag + "_" + System.currentTimeMillis() + ".jpg")
+        f.outputStream().use { sc.compress(Bitmap.CompressFormat.JPEG, 86, it) }
+        return "file://" + f.absolutePath
+    }
+
+    fun findAct(pkg: String, suffix: String): String? {
+        try {
+            val pi = packageManager.getPackageInfo(pkg, PackageManager.GET_ACTIVITIES)
+            for (a in pi.activities ?: emptyArray()) {
+                if (a.name.endsWith(suffix)) return a.name
+            }
+        } catch (e: Exception) {}
+        return null
     }
 
     fun walk(tree: Uri, docId: String, depth: Int, out: JSONArray) {
@@ -282,6 +380,13 @@ class MainActivity : Activity() {
         fun launchEmu(pkg: String, mode: String, uri: String, path: String, comp: String, extra: String): String {
             try {
                 if (packageManager.getLaunchIntentForPackage(pkg) == null) return "emulador não instalado (" + pkg + ")"
+                if (mode == "tech") {
+                    val cls = if (comp.isNotEmpty()) comp else (findAct(pkg, ".EmulationActivity") ?: "org.yuzu.yuzu_emu.activities.EmulationActivity")
+                    val i = Intent("android.nfc.action.TECH_DISCOVERED").setClassName(pkg, cls).setData(Uri.parse(uri))
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    startActivity(i)
+                    return "ok"
+                }
                 if (mode == "extra") {
                     if (path.isEmpty() || comp.isEmpty() || extra.isEmpty()) return "caminho, classe ou extra vazio"
                     val i = Intent(Intent.ACTION_MAIN).setClassName(pkg, comp).putExtra(extra, path)
@@ -316,22 +421,61 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun cover(id: String, name: String, key: String) {
+        fun cover(id: String, name: String, key: String, tid: String, tsec: String) {
             thread {
                 var c = ""
                 var err = ""
                 try {
-                    val s = JSONObject(http("https://www.steamgriddb.com/api/v2/search/autocomplete/" + Uri.encode(name), key)).getJSONArray("data")
-                    if (s.length() == 0) err = "sem resultado" else {
-                        val gid = s.getJSONObject(0).getInt("id")
-                        val g = JSONObject(http("https://www.steamgriddb.com/api/v2/grids/game/" + gid + "?dimensions=600x900", key)).getJSONArray("data")
-                        if (g.length() > 0) c = img(g.getJSONObject(0).getString("url"), 520) else err = "sem capa"
+                    if (key.isNotEmpty()) {
+                        try {
+                            val l = sgdbItems("cover", name, key)
+                            if (l.length() > 0) c = saveImg(l.getJSONObject(0).getString("u"), 600, id + "_c")
+                        } catch (e: Exception) {
+                            err = e.message ?: "erro"
+                        }
                     }
+                    if (c.isEmpty() && tid.isNotEmpty() && tsec.isNotEmpty()) {
+                        val l = igdbItems("cover", igdbGames(name, tid, tsec))
+                        if (l.length() > 0) {
+                            c = saveImg(l.getJSONObject(0).getString("u"), 600, id + "_c")
+                            err = ""
+                        }
+                    }
+                    if (c.isEmpty() && err.isEmpty()) err = "sem resultado"
                 } catch (e: Exception) {
                     err = e.message ?: "erro"
                 }
-                val js = "window.onCover(" + JSONObject.quote(id) + "," + JSONObject.quote(c) + "," + JSONObject.quote(err) + ")"
-                runOnUiThread { web.evaluateJavascript(js, null) }
+                runJs("window.onCover(" + JSONObject.quote(id) + "," + JSONObject.quote(c) + "," + JSONObject.quote(err) + ")")
+            }
+        }
+
+        @JavascriptInterface
+        fun search(sid: Int, kind: String, name: String, sg: String, tid: String, tsec: String) {
+            if (sg.isNotEmpty()) {
+                thread {
+                    var items = JSONArray()
+                    var err = ""
+                    try { items = sgdbItems(kind, name, sg) } catch (e: Exception) { err = e.message ?: "erro" }
+                    runJs("window.onResults(" + sid + "," + JSONObject.quote(kind) + ",\"SteamGridDB\"," + items.toString() + "," + JSONObject.quote(err) + ")")
+                }
+            }
+            if (tid.isNotEmpty() && tsec.isNotEmpty()) {
+                thread {
+                    var items = JSONArray()
+                    var err = ""
+                    try { items = igdbItems(kind, igdbGames(name, tid, tsec)) } catch (e: Exception) { err = e.message ?: "erro" }
+                    runJs("window.onResults(" + sid + "," + JSONObject.quote(kind) + ",\"IGDB\"," + items.toString() + "," + JSONObject.quote(err) + ")")
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun pickImage(kind: String, url: String) {
+            thread {
+                var d = ""
+                var err = ""
+                try { d = saveImg(url, if (kind == "cover") 600 else 1600, kind) } catch (e: Exception) { err = e.message ?: "erro" }
+                runJs("window.onPicked(" + JSONObject.quote(kind) + "," + JSONObject.quote(d) + "," + JSONObject.quote(err) + ")")
             }
         }
     }
@@ -383,10 +527,10 @@ canvas{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
 .tabs button{background:none;border:0;color:inherit;font:inherit;padding:6px 4px;border-bottom:2px solid transparent;transition:color .2s,border-color .2s}
 .tabs button.on{color:var(--tx);border-color:var(--ac)}
 .hint{text-align:center;font-size:11px;color:var(--mu);opacity:.7;padding-bottom:4px}
-#sheet,#msheet,#lsheet{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:flex-end;justify-content:center;opacity:0;pointer-events:none;transition:opacity .25s;z-index:10}
-#sheet.open,#msheet.open,#lsheet.open{opacity:1;pointer-events:auto}
+#sheet,#msheet,#lsheet,#csheet{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:flex-end;justify-content:center;opacity:0;pointer-events:none;transition:opacity .25s;z-index:10}
+#sheet.open,#msheet.open,#lsheet.open,#csheet.open{opacity:1;pointer-events:auto}
 .panel{width:min(520px,100%);max-height:92%;overflow:auto;background:#141c27;border-radius:16px 16px 0 0;padding:18px 18px calc(18px + env(safe-area-inset-bottom,0px));transform:translateY(100%);transition:transform .35s cubic-bezier(.2,.8,.2,1);user-select:text}
-#sheet.open .panel,#msheet.open .panel,#lsheet.open .panel{transform:none}
+#sheet.open .panel,#msheet.open .panel,#lsheet.open .panel,#csheet.open .panel{transform:none}
 .panel h3{margin:0 0 12px;font-size:18px}
 label{display:block;font-size:12px;color:var(--mu);margin:12px 0 5px}
 input[type=text]{width:100%;padding:12px;border-radius:8px;border:1px solid #2b3a4e;background:#0d141d;color:var(--tx);font-size:16px}
@@ -410,6 +554,24 @@ input[type=range]{width:100%}
 .sel{width:100%;padding:12px;border-radius:8px;border:1px solid #2b3a4e;background:#0d141d;color:var(--tx);font-size:16px}
 #fadv input{margin-top:8px}
 .ap{cursor:pointer}
+.seg{display:flex;gap:8px;margin:10px 0 2px}
+.seg button{flex:1;padding:11px;border-radius:8px;border:1px solid #2b3a4e;background:#0d141d;color:var(--mu);font-size:14px;font-weight:700}
+.seg button.on{background:var(--ac);border-color:var(--ac);color:#fff}
+.card .cv{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center top;display:block;pointer-events:none}
+.card.fit::before{content:"";position:absolute;inset:-12%;background:var(--fi) center/cover;filter:blur(16px) brightness(.7)}
+.card.fit .cv{object-fit:contain;object-position:center}
+.tabs2{display:flex;gap:8px;margin:2px 0 10px}
+.tabs2 button{flex:1;padding:10px;border-radius:8px;border:0;background:#0d141d;color:var(--mu);font-weight:700;font-size:14px}
+.tabs2 button.on{background:var(--ac);color:#fff}
+.grid{display:grid;gap:8px;margin-top:10px;max-height:50vh;overflow:auto;grid-template-columns:repeat(auto-fill,minmax(104px,1fr))}
+.grid.bg{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}
+.gi{position:relative;border-radius:8px;overflow:hidden;border:2px solid transparent;background:#0d141d;cursor:pointer;aspect-ratio:2/3}
+.grid.bg .gi{aspect-ratio:16/9}
+.gi img{width:100%;height:100%;object-fit:cover;display:block}
+.gi span{position:absolute;left:4px;bottom:4px;font-size:10px;font-weight:700;padding:2px 6px;border-radius:6px;background:rgba(0,0,0,.65)}
+.gi.busy{opacity:.45}
+.gi.chosen{border-color:#4cd964}
+.row2 input[type=text]{flex:1}
 .nav{position:fixed;top:50%;transform:translateY(-50%);width:46px;height:68px;border:0;border-radius:12px;background:rgba(0,0,0,.4);color:#fff;font-size:34px;line-height:1;z-index:6;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);transition:transform .12s,background .2s}
 .nav:active{transform:translateY(-50%) scale(.9);background:rgba(0,0,0,.65)}
 .nav.l{left:calc(8px + env(safe-area-inset-left,0px))}
@@ -440,16 +602,19 @@ input[type=range]{width:100%}
 <div id="sheet"><div class="panel">
   <h3 id="sh">Editar jogo</h3>
   <label>Nome</label><input type="text" id="fn" autocomplete="off">
-  <label>Pacote Android (ex.: com.supercell.clashofclans) ou link do app</label><input type="text" id="fp" autocomplete="off" autocapitalize="off" spellcheck="false">
-  <label>Cor do jogo</label><input type="range" id="fh" min="0" max="360">
-  <div class="row2" style="margin-top:12px"><button class="fbtn" id="bc">Escolher capa</button><button class="fbtn" id="bb">Escolher fundo</button></div>
-  <label>Emulador (opcional)</label>
-  <select id="fe" class="sel"><option value="">Nenhum (abrir o app normal)</option><option value="ppsspp">PPSSPP (PSP)</option><option value="nether">NetherSX2 / AetherSX2 (PS2)</option><option value="duck">DuckStation (PS1)</option><option value="custom">Outro emulador</option></select>
+  <div class="seg"><button id="kapp" class="on">App Android</button><button id="kemu">Jogo de emulador</button></div>
+  <div id="gapp"><button class="fbtn" id="bap" style="width:100%;margin-top:10px">Escolher app instalado</button><label>Pacote Android (ou link do app)</label><input type="text" id="fp" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+  <div id="gemu" style="display:none"><label>Emulador</label>
+  <select id="fe" class="sel"><option value="">Nenhum (abrir o app normal)</option><option value="yuzu">Eden / Yuzu e derivados (Switch)</option><option value="ppsspp">PPSSPP (PSP)</option><option value="nether">NetherSX2 / AetherSX2 (PS2)</option><option value="duck">DuckStation (PS1)</option><option value="custom">Outro emulador</option></select>
   <button class="fbtn" id="be" style="width:100%;margin-top:8px">Escolher emulador instalado</button>
   <input type="text" id="fep" placeholder="Pacote do emulador" autocomplete="off" autocapitalize="off" spellcheck="false" style="margin-top:8px">
   <button class="fbtn" id="br" style="width:100%;margin-top:8px">Escolher disco/jogo</button>
-  <select id="fem" class="sel" style="margin-top:8px"><option value="view">Abrir o arquivo no emulador (padrão)</option><option value="extra">Enviar o caminho do arquivo (avançado)</option></select>
+  <select id="fem" class="sel" style="margin-top:8px"><option value="view">Abrir o arquivo no emulador (padrão)</option><option value="tech">Estilo Yuzu/Eden (Switch)</option><option value="extra">Enviar o caminho do arquivo (avançado)</option></select>
   <div id="fadv" style="display:none"><input type="text" id="fec" placeholder="Classe da activity do emulador" autocapitalize="off" spellcheck="false"><input type="text" id="fex" placeholder="Nome do extra (ex.: bootPath)" autocapitalize="off" spellcheck="false"></div>
+  </div>
+  <label>Cor do jogo</label><input type="range" id="fh" min="0" max="360">
+  <button class="fbtn" id="bnet" style="width:100%;margin-top:14px">Buscar capas e fundos (Steam + Twitch)</button>
+  <div class="row2" style="margin-top:10px"><button class="fbtn" id="bc">Escolher capa</button><button class="fbtn" id="bb">Escolher fundo</button></div>
   <label style="display:flex;gap:8px;align-items:center;margin-top:14px"><input type="checkbox" id="ff"> Favorito</label>
   <div class="small">Dica: no Android, o nome do pacote aparece no link da Play Store, depois de id=. As imagens vêm da sua galeria e ficam salvas só neste aparelho.</div>
   <input type="file" id="fc" accept="image/*" hidden><input type="file" id="fg" accept="image/*" hidden>
@@ -460,7 +625,10 @@ input[type=range]{width:100%}
   <button class="fbtn" id="mi" style="width:100%">Importar apps instalados</button>
   <label>Chave do SteamGridDB (grátis: steamgriddb.com, Preferências, API)</label>
   <input type="text" id="mk" autocomplete="off" autocapitalize="off" spellcheck="false">
-  <button class="fbtn" id="mc" style="width:100%;margin-top:10px">Buscar capas na internet</button>
+  <label>Twitch / IGDB: Client ID e Client Secret (grátis em dev.twitch.tv/console)</label>
+  <input type="text" id="mti" placeholder="Client ID" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <input type="text" id="mts" placeholder="Client Secret" autocomplete="off" autocapitalize="off" spellcheck="false" style="margin-top:8px">
+  <button class="fbtn" id="mc" style="width:100%;margin-top:10px">Buscar capas de todos os jogos sem capa</button>
   <div class="small" id="ms"></div>
   <div class="apps" id="al" style="display:none"></div>
   <div class="acts"><button class="b-c" id="mx">Fechar</button><button class="b-s" id="ma" style="display:none">Adicionar selecionados</button></div>
@@ -471,6 +639,14 @@ input[type=range]{width:100%}
   <div class="apps" id="ll" style="max-height:44vh"></div>
   <div class="acts" id="lb"></div>
   <div class="acts"><button class="b-c" id="lx">Fechar</button></div>
+</div></div>
+<div id="csheet"><div class="panel" style="max-height:94%">
+  <h3>Capas e fundos</h3>
+  <div class="tabs2"><button id="tc" class="on">Capas</button><button id="tb">Fundos</button></div>
+  <div class="row2"><input type="text" id="cq" placeholder="Nome do jogo" autocomplete="off"><button class="b-s" id="cgo" style="flex:0 0 auto;padding:0 18px;border:0;border-radius:8px;font-weight:700;color:#fff;background:var(--ac)">Buscar</button></div>
+  <div class="small" id="cs"></div>
+  <div class="grid" id="cg"></div>
+  <div class="acts"><button class="b-c" id="ccfg">Chaves (☰)</button><button class="b-c" id="cx">Fechar</button></div>
 </div></div>
 <div id="toast"></div>
 <script>
@@ -487,7 +663,7 @@ function render(){
   var row=$("#row");row.innerHTML="";var l=list();
   l.forEach(function(g){
     var c=document.createElement("div");c.className="card";c.dataset.id=g.id;
-    if(g.cover){c.style.backgroundImage='url("'+g.cover+'")'}else{c.style.background=grad(g.hue);var s=document.createElement("span");s.className="ini";s.textContent=(g.name.replace(/^Exemplo:\s*/,"")[0]||"?").toUpperCase();if(g.icon){s.textContent="";var im=document.createElement("img");im.src=g.icon;im.className="ico";s.appendChild(im)}c.appendChild(s)}
+    if(g.cover){var ci=document.createElement("img");ci.className="cv";ci.decoding="async";ci.alt="";ci.draggable=false;ci.src=g.cover;ci.onload=function(){var r=ci.naturalWidth/ci.naturalHeight;if(r>0.8||r<0.55){c.classList.add("fit");c.style.setProperty("--fi","url(\""+g.cover+"\")")}};c.appendChild(ci)}else{c.style.background=grad(g.hue);var s=document.createElement("span");s.className="ini";s.textContent=(g.name.replace(/^Exemplo:\s*/,"")[0]||"?").toUpperCase();if(g.icon){s.textContent="";var im=document.createElement("img");im.src=g.icon;im.className="ico";s.appendChild(im)}c.appendChild(s)}
     if(!g.cover){var n=document.createElement("div");n.className="nm";n.textContent=g.name;c.appendChild(n)}
     row.appendChild(c)});
   var a=document.createElement("div");a.className="card add";a.dataset.id="__add";a.textContent="+";row.appendChild(a);
@@ -525,7 +701,7 @@ function launch(){var g=find(sel);if(!g)return;var c=document.querySelector('.ca
   var em=g.emu&&g.emu.pkg&&g.rom&&g.rom.uri;if(!g.pkg&&!em){toast("Abra o editor e informe o pacote ou o emulador");return}
   if(c)c.classList.add("go");g.last=Date.now();g.plays=(g.plays||0)+1;save();toast("Abrindo "+g.name+"…");
   var p=(g.pkg||"").trim();
-  setTimeout(function(){if(c)c.classList.remove("go");if(window.Native){if(em){var rr=Native.launchEmu(g.emu.pkg,g.emu.mode||"view",g.rom.uri,g.rom.path||"",g.emu.comp||"",g.emu.extra||"");if(rr!=="ok")toast("Emulador: "+rr)}else if(!Native.launch(p))toast("App não encontrado");render();return}
+  setTimeout(function(){if(c)c.classList.remove("go");if(window.Native){if(em){var md=g.emu.mode||"view";if(md==="view"&&/eden|yuzu|citron|suyu|sudachi|torzu|kenji/i.test(g.emu.pkg))md="tech";var rr=Native.launchEmu(g.emu.pkg,md,g.rom.uri,g.rom.path||"",g.emu.comp||"",g.emu.extra||"");if(rr!=="ok")toast("Emulador: "+rr)}else if(!Native.launch(p))toast("App não encontrado");render();return}
     if(/^[a-z][a-z0-9+.-]*:\/\//i.test(p))location.href=p;
     else location.href="intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;package="+p+";end";
     render()},280)}
@@ -540,7 +716,7 @@ $("#bc").onclick=function(){$("#fc").click()};$("#bb").onclick=function(){$("#fg
 function shrink(file,mw,mh,cb){var r=new FileReader();r.onload=function(){var im=new Image();im.onload=function(){var k=Math.min(1,mw/im.width,mh/im.height),c=document.createElement("canvas");c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext("2d").drawImage(im,0,0,c.width,c.height);cb(c.toDataURL("image/jpeg",.8))};im.src=r.result};r.readAsDataURL(file)}
 $("#fc").onchange=function(){var f=this.files[0];if(f)shrink(f,520,780,function(d){tmp.cover=d;$("#bc").textContent="Capa pronta ✓";$("#bc").classList.add("ok")})};
 $("#fg").onchange=function(){var f=this.files[0];if(f)shrink(f,1500,1500,function(d){tmp.bg=d;$("#bb").textContent="Fundo pronto ✓";$("#bb").classList.add("ok")})};
-$("#bs").onclick=function(){var n=$("#fn").value.trim();if(!n){toast("Dê um nome ao jogo");return}
+$("#bs").onclick=function(){var n=$("#fn").value.trim();if(!n){toast("Dê um nome ao jogo");return}if(ek==="emu"&&(!$("#fep").value.trim()||!tmp.rom)){toast("Escolha o emulador e o disco do jogo");return}
   var g=editing?find(editing):{id:"g"+Date.now(),plays:0,last:0,cover:"",bg:""};
   g.name=n;g.pkg=$("#fp").value.trim();g.hue=+$("#fh").value;g.fav=$("#ff").checked;
   if(tmp.cover)g.cover=tmp.cover;if(tmp.bg)g.bg=tmp.bg;readEmu(g);
@@ -565,7 +741,7 @@ requestAnimationFrame(frame);
 var isApp=!!window.Native,found=[],q=[],tot=0,okc=0;
 function hash(s){var h=0;for(var i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))|0;return h}
 function sm(o){$("#msheet").classList.toggle("open",o)}
-$("#mn").onclick=function(){$("#mk").value=localStorage.getItem("bp_key")||"";sm(true)};
+$("#mn").onclick=function(){$("#mk").value=localStorage.getItem("bp_key")||"";$("#mti").value=localStorage.getItem("bp_tid")||"";$("#mts").value=localStorage.getItem("bp_tsec")||"";sm(true)};
 $("#mx").onclick=function(){sm(false)};
 $("#msheet").addEventListener("click",function(e){if(e.target.id==="msheet")sm(false)});
 $("#mi").onclick=function(){if(!isApp){$("#ms").textContent="Disponível só no app Android.";return}
@@ -579,16 +755,16 @@ $("#ma").onclick=function(){var n=0;games=games.filter(function(g){return g.pkg|
   [].forEach.call($("#al").querySelectorAll("input:checked"),function(c,k){var a=found[+c.dataset.i];games.push({id:"g"+Date.now()+"_"+k,name:a.name,pkg:a.pkg,icon:a.icon,hue:Math.abs(hash(a.pkg))%360,cover:"",bg:"",fav:false,last:0,plays:0});n++});
   save();$("#al").style.display="none";$("#ma").style.display="none";$("#ms").textContent=n+" jogos adicionados. Agora busque as capas.";sel=null;render()};
 $("#mc").onclick=function(){var k=$("#mk").value.trim();if(!isApp){$("#ms").textContent="Disponível só no app Android.";return}
-  if(!k){$("#ms").textContent="Cole sua chave do SteamGridDB.";return}
-  localStorage.setItem("bp_key",k);q=games.filter(function(g){return!g.cover&&g.pkg}).map(function(g){return g.id});tot=q.length;okc=0;
+  var ti=$("#mti").value.trim(),ts=$("#mts").value.trim();if(!k&&!(ti&&ts)){$("#ms").textContent="Cole a chave da Steam ou o Client ID e Secret da Twitch.";return}
+  localStorage.setItem("bp_key",k);localStorage.setItem("bp_tid",ti);localStorage.setItem("bp_tsec",ts);q=games.filter(function(g){return!g.cover&&g.pkg}).map(function(g){return g.id});tot=q.length;okc=0;
   if(!q.length){$("#ms").textContent="Todos os jogos já têm capa.";return}nx()};
 function nx(){if(!q.length){$("#ms").textContent="Concluído: "+okc+" de "+tot+" capas.";save();sel=null;render();return}
-  var g=find(q[0]);$("#ms").textContent="Buscando "+g.name+" ("+(tot-q.length+1)+"/"+tot+")…";Native.cover(g.id,g.name,localStorage.getItem("bp_key"))}
+  var g=find(q[0]);$("#ms").textContent="Buscando "+g.name+" ("+(tot-q.length+1)+"/"+tot+")…";Native.cover(g.id,g.name,localStorage.getItem("bp_key")||"",localStorage.getItem("bp_tid")||"",localStorage.getItem("bp_tsec")||"")}
 window.onCover=function(id,c,err){var g=find(id);if(g&&c){g.cover=c;okc++}q.shift();save();
-  if(err&&/chave/.test(err)){q=[];$("#ms").textContent="Chave inválida.";return}nx()};
-var PRE={ppsspp:{pkg:"org.ppsspp.ppsspp",mode:"view",comp:"",extra:""},nether:{pkg:"xyz.aethersx2.android",mode:"extra",comp:"xyz.aethersx2.android.EmulationActivity",extra:"bootPath"},duck:{pkg:"com.github.stenzek.duckstation",mode:"extra",comp:"com.github.stenzek.duckstation.EmulationActivity",extra:"bootPath"}};
+  if(err&&/chave|credenciais/.test(err)){q=[];$("#ms").textContent="Credenciais inválidas.";return}nx()};
+var PRE={yuzu:{pkg:"dev.eden.eden_emulator",mode:"tech",comp:"",extra:""},ppsspp:{pkg:"org.ppsspp.ppsspp",mode:"view",comp:"",extra:""},nether:{pkg:"xyz.aethersx2.android",mode:"extra",comp:"xyz.aethersx2.android.EmulationActivity",extra:"bootPath"},duck:{pkg:"com.github.stenzek.duckstation",mode:"extra",comp:"com.github.stenzek.duckstation.EmulationActivity",extra:"bootPath"}};
 function showAdv(){$("#fadv").style.display=$("#fem").value==="extra"?"block":"none"}
-function fillEmu(g){var e=g.emu||{};$("#fe").value=e.preset||"";$("#fep").value=e.pkg||"";$("#fem").value=e.mode||"view";$("#fec").value=e.comp||"";$("#fex").value=e.extra||"";tmp.rom=g.rom||null;$("#br").textContent=g.rom?"Jogo: "+g.rom.name+" ✓":"Escolher disco/jogo";showAdv()}
+function fillEmu(g){var e=g.emu||{};$("#fe").value=e.preset||"";$("#fep").value=e.pkg||"";$("#fem").value=e.mode||"view";$("#fec").value=e.comp||"";$("#fex").value=e.extra||"";tmp.rom=g.rom||null;setKind(e.pkg?"emu":"app");$("#br").textContent=g.rom?"Jogo: "+g.rom.name+" ✓":"Escolher disco/jogo";showAdv()}
 $("#fe").onchange=function(){var p=PRE[this.value];if(p){$("#fep").value=p.pkg;$("#fem").value=p.mode;$("#fec").value=p.comp;$("#fex").value=p.extra}showAdv()};
 $("#fem").onchange=showAdv;
 function openList(title,items,pick,btns){
@@ -609,6 +785,7 @@ $("#be").onclick=function(){if(!isApp){toast("Disponível só no app Android");r
   a.sort(function(x,y){return x.name.localeCompare(y.name)});
   openList("Escolha o emulador",a.map(function(x){return{n:x.name,p:x.pkg,i:x.icon}}),function(i){
     var k="custom";for(var p in PRE)if(PRE[p].pkg===i.p)k=p;
+    if(k==="custom"&&/eden|yuzu|citron|suyu|sudachi|torzu|kenji/i.test(i.p))k="yuzu";
     $("#fe").value=k;$("#fep").value=i.p;if(PRE[k]){$("#fem").value=PRE[k].mode;$("#fec").value=PRE[k].comp;$("#fex").value=PRE[k].extra}showAdv()})};
 function setRom(r){tmp.rom=r;$("#br").textContent="Jogo: "+r.name+" ✓"}
 $("#br").onclick=function(){if(!isApp){toast("Disponível só no app Android");return}
@@ -621,7 +798,42 @@ window.onFolder=function(){toast("Pasta salva");$("#br").click()};
 function step(d){var l=list(),i=l.map(function(g){return g.id}).indexOf(sel),j=i+d;if(i<0||j<0||j>=l.length)return;pick(l[j].id,true)}
 $("#bprev").onclick=function(){step(-1)};$("#bnext").onclick=function(){step(1)};
 window.onRom=function(uri,path,name){tmp.rom={uri:uri,path:path,name:name};$("#br").textContent="Jogo: "+name+" ✓"};
-function readEmu(g){var pk=$("#fep").value.trim();g.emu=pk?{preset:$("#fe").value,pkg:pk,mode:$("#fem").value,comp:$("#fec").value.trim(),extra:$("#fex").value.trim()}:null;g.rom=pk?(tmp.rom||null):null}
+function readEmu(g){if(ek==="emu"){var pk=$("#fep").value.trim();g.emu=pk?{preset:$("#fe").value,pkg:pk,mode:$("#fem").value,comp:$("#fec").value.trim(),extra:$("#fex").value.trim()}:null;g.rom=pk?(tmp.rom||null):null;g.pkg=""}else{g.emu=null;g.rom=null}}
+var ek="app",sid=0,pend=0,tot2=0,errs=[],ckind="cover",lastEl=null;
+function setKind(k){ek=k;$("#gapp").style.display=k==="app"?"block":"none";$("#gemu").style.display=k==="emu"?"block":"none";$("#kapp").classList.toggle("on",k==="app");$("#kemu").classList.toggle("on",k==="emu")}
+$("#kapp").onclick=function(){setKind("app")};$("#kemu").onclick=function(){setKind("emu")};
+$("#bap").onclick=function(){if(!isApp){toast("Disponível só no app Android");return}
+  var a;try{a=JSON.parse(Native.apps())}catch(e){toast("Não foi possível ler os apps");return}
+  a.sort(function(x,y){return x.name.localeCompare(y.name)});
+  openList("Escolha o app",a.map(function(x){return{n:x.name,p:x.pkg,i:x.icon}}),function(i){$("#fp").value=i.p;if(!$("#fn").value.trim())$("#fn").value=i.n})};
+function setTab(k){ckind=k;$("#tc").classList.toggle("on",k==="cover");$("#tb").classList.toggle("on",k==="bg");$("#cg").className="grid"+(k==="bg"?" bg":"")}
+function runSearch(){
+  var sg=localStorage.getItem("bp_key")||"",ti=localStorage.getItem("bp_tid")||"",ts=localStorage.getItem("bp_tsec")||"",hasT=!!(ti&&ts);
+  if(!sg&&!hasT){$("#cs").textContent="Configure a chave da Steam ou a da Twitch no menu ☰.";return}
+  var nm=$("#cq").value.trim();if(!nm){$("#cs").textContent="Digite o nome do jogo.";return}
+  sid++;pend=(sg?1:0)+(hasT?1:0);tot2=0;errs=[];$("#cg").innerHTML="";$("#cs").textContent="Buscando nas duas fontes…";
+  Native.search(sid,ckind,nm,sg,ti,ts)}
+window.onResults=function(id,k,src,items,err){if(id!==sid)return;pend--;
+  items.forEach(function(it){var d=document.createElement("div");d.className="gi";
+    var im=document.createElement("img");im.loading="lazy";im.alt="";im.src=it.t;
+    var b=document.createElement("span");b.textContent=src==="SteamGridDB"?"Steam":"Twitch";
+    d.appendChild(im);d.appendChild(b);
+    d.onclick=function(){lastEl=d;d.classList.add("busy");$("#cs").textContent="Baixando imagem…";Native.pickImage(k,it.u)};
+    $("#cg").appendChild(d)});
+  tot2+=items.length;if(err)errs.push(src+": "+err);
+  var e=errs.length?" ("+errs.join("; ")+")":"";
+  $("#cs").textContent=pend>0?"Buscando… "+tot2+" imagens":(tot2?tot2+" imagens. Toque para escolher."+e:"Nada encontrado"+(e||"."))};
+window.onPicked=function(k,url,err){if(lastEl)lastEl.classList.remove("busy");
+  if(err||!url){$("#cs").textContent="Falhou: "+(err||"imagem inválida");return}
+  if(k==="cover"){tmp.cover=url;$("#bc").textContent="Capa pronta \u2713";$("#bc").classList.add("ok")}else{tmp.bg=url;$("#bb").textContent="Fundo pronto \u2713";$("#bb").classList.add("ok")}
+  [].forEach.call($("#cg").children,function(x){x.classList.remove("chosen")});if(lastEl)lastEl.classList.add("chosen");
+  $("#cs").textContent=(k==="cover"?"Capa":"Fundo")+" escolhido. Troque de aba ou toque em Fechar."};
+$("#bnet").onclick=function(){var nm=$("#fn").value.trim();if(!isApp){toast("Disponível só no app Android");return}
+  if(!nm){toast("Digite o nome do jogo primeiro");return}
+  $("#cq").value=nm;setTab("cover");$("#csheet").classList.add("open");runSearch()};
+$("#tc").onclick=function(){setTab("cover");runSearch()};$("#tb").onclick=function(){setTab("bg");runSearch()};
+$("#cgo").onclick=runSearch;$("#cx").onclick=function(){$("#csheet").classList.remove("open")};
+$("#ccfg").onclick=function(){$("#csheet").classList.remove("open");$("#mn").click()};
 if(isApp&&!games.length)setTimeout(function(){$("#mn").click()},400);
 render();
 })();
