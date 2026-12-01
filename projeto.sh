@@ -25,8 +25,8 @@ android {
         applicationId = "app.vortex.launcher"
         minSdk = 24
         targetSdk = 34
-        versionCode = 9
-        versionName = "alpha0.0.9"
+        versionCode = 10
+        versionName = "alpha0.0.10"
     }
     signingConfigs {
         create("vortex") {
@@ -377,6 +377,14 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun installedPkgs(): String {
+            val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val out = JSONArray()
+            for (r in packageManager.queryIntentActivities(i, 0)) out.put(r.activityInfo.packageName)
+            return out.toString()
+        }
+
+        @JavascriptInterface
         fun version(): String {
             return try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
         }
@@ -584,10 +592,10 @@ canvas{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
 .tabs button{background:none;border:0;color:inherit;font:inherit;padding:6px 4px;border-bottom:2px solid transparent;transition:color .2s,border-color .2s}
 .tabs button.on{color:var(--tx);border-color:var(--ac)}
 .hint{text-align:center;font-size:11px;color:var(--mu);opacity:.7;padding-bottom:4px}
-#sheet,#msheet,#lsheet,#csheet{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:flex-end;justify-content:center;opacity:0;pointer-events:none;transition:opacity .25s;z-index:10}
-#sheet.open,#msheet.open,#lsheet.open,#csheet.open{opacity:1;pointer-events:auto}
+#sheet,#msheet,#lsheet,#csheet,#asheet{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:flex-end;justify-content:center;opacity:0;pointer-events:none;transition:opacity .25s;z-index:10}
+#sheet.open,#msheet.open,#lsheet.open,#csheet.open,#asheet.open{opacity:1;pointer-events:auto}
 .panel{width:min(520px,100%);max-height:92%;overflow:auto;background:#141c27;border-radius:16px 16px 0 0;padding:18px 18px calc(18px + env(safe-area-inset-bottom,0px));transform:translateY(100%);transition:transform .35s cubic-bezier(.2,.8,.2,1);user-select:text}
-#sheet.open .panel,#msheet.open .panel,#lsheet.open .panel,#csheet.open .panel{transform:none}
+#sheet.open .panel,#msheet.open .panel,#lsheet.open .panel,#csheet.open .panel,#asheet.open .panel{transform:none}
 .panel h3{margin:0 0 12px;font-size:18px}
 label{display:block;font-size:12px;color:var(--mu);margin:12px 0 5px}
 input[type=text]{width:100%;padding:12px;border-radius:8px;border:1px solid #2b3a4e;background:#0d141d;color:var(--tx);font-size:16px}
@@ -635,6 +643,7 @@ input[type=range]{width:100%}
 .nav.r{right:calc(8px + env(safe-area-inset-right,0px))}
 </style>
 <link rel="stylesheet" href="css/nav.css">
+<link rel="stylesheet" href="css/achievements.css">
 </head>
 <body>
 <div class="bg" id="b0"></div><div class="bg" id="b1"></div>
@@ -715,6 +724,7 @@ input[type=range]{width:100%}
 </div></div>
 <section class="page" id="pg-ach" aria-hidden="true"><div class="ph"><button class="mbtn" data-menu aria-label="Abrir menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z"/></svg></button><h1>Achievements</h1></div><div class="pb" id="ach-body"></div></section>
 <section class="page" id="pg-set" aria-hidden="true"><div class="ph"><button class="mbtn" data-menu aria-label="Abrir menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z"/></svg></button><h1>Settings</h1></div><div class="pb" id="set-body"></div></section>
+<section class="page" id="pg-game" aria-hidden="true"><div class="ph"><button class="mbtn" id="gback" aria-label="Voltar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg></button><h1 id="gtitle">Jogo</h1></div><div class="pb" id="gbody"></div></section>
 <div id="edge"></div>
 <div id="scrim"></div>
 <nav id="side" aria-label="Navegação"><div class="sin">
@@ -725,6 +735,15 @@ input[type=range]{width:100%}
     <button class="it" data-p="settings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg><span>Settings</span></button>
   </div>
 </div></nav>
+<div id="asheet"><div class="panel">
+  <h3>Nova conquista personalizada</h3>
+  <label>Nome</label><input type="text" id="fa_name" maxlength="60" autocomplete="off">
+  <label>Descrição</label><input type="text" id="fa_desc" maxlength="140" autocomplete="off">
+  <label>Pontuação (opcional)</label><input type="number" id="fa_pts" min="0" max="10000" inputmode="numeric">
+  <label style="display:flex;gap:8px;align-items:center;margin-top:14px"><input type="checkbox" id="fa_sec"> Conquista secreta (a descrição só aparece ao desbloquear)</label>
+  <div class="small">Conquistas personalizadas são criadas por você, ficam só neste aparelho e não são oficiais.</div>
+  <div class="acts"><button class="b-c" id="fa_cancel">Cancelar</button><button class="b-s" id="fa_save">Criar</button></div>
+</div></div>
 <div id="toast"></div>
 <script>
 (function(){
@@ -933,6 +952,7 @@ if(isApp&&!games.length)setTimeout(function(){$("#mn").click()},400);
 render();
 })();
 </script>
+<script src="js/achievements.js"></script>
 <script src="js/nav.js"></script>
 </body>
 </html>
@@ -993,6 +1013,82 @@ body.onpage #app,body.onpage #fx{visibility:hidden;transition:visibility 0s line
 .tg:checked{background:var(--ac)}
 .tg:checked::after{transform:translateX(20px)}
 EOF_FILE
+cat > app/src/main/assets/css/achievements.css <<'EOF_FILE'
+/* Achievements (Etapa 2) */
+#ach-body{padding:0 0 28px}
+.abar{position:sticky;top:0;z-index:3;background:linear-gradient(#0b1118 82%,rgba(11,17,24,0));padding:6px 18px 12px}
+.achips{display:flex;gap:8px;overflow-x:auto;padding:2px 0 8px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.achips::-webkit-scrollbar{display:none}
+.achips button{flex:none;border:0;border-radius:18px;padding:9px 14px;background:#161f2c;color:var(--mu);font-weight:700;font-size:13px;white-space:nowrap;transition:background .2s,color .2s}
+.achips button.on{background:var(--ac);color:#06121c}
+.achips button small{opacity:.75;margin-left:6px;font-weight:800}
+.atools{display:flex;gap:8px;flex-wrap:wrap}
+.atools input,.atools select{background:#101826;color:var(--tx);border:1px solid #243244;border-radius:10px;padding:9px 12px;font-size:14px;min-width:0}
+.atools input{flex:1 1 140px;width:auto}
+.atools select{flex:0 1 auto;max-width:48vw}
+#acontent{padding:6px 18px 0}
+.aemp{max-width:520px;margin:28px auto;text-align:center;color:var(--mu);font-size:14px;line-height:1.5}
+
+.agrid{--cs:132px;display:grid;grid-template-columns:repeat(auto-fill,minmax(var(--cs),1fr));gap:12px}
+@media (orientation:landscape){.agrid{--cs:150px}}
+.acard{position:relative;aspect-ratio:1/1;border:0;padding:0;border-radius:18px;overflow:hidden;background:#141c27;color:#fff;text-align:left;transition:transform .28s cubic-bezier(.2,.8,.2,1),box-shadow .28s}
+.acv{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center top;display:block}
+.acv.ph{display:grid;place-items:center;font-size:44px;font-weight:800;color:rgba(255,255,255,.85)}
+.ainfo{position:absolute;left:0;right:0;bottom:0;padding:30px 10px 10px;display:flex;flex-direction:column;gap:2px;background:linear-gradient(transparent,rgba(5,9,14,.94) 55%);transform:translateY(55%);opacity:0;transition:transform .28s cubic-bezier(.2,.8,.2,1),opacity .22s}
+.ainfo b{font-size:13px;line-height:1.2;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ainfo span{font-size:11px;color:#cdd8e6}
+.ainfo i{display:block;height:5px;border-radius:3px;background:rgba(255,255,255,.18);overflow:hidden;margin-top:5px}
+.ainfo u{display:block;height:100%;background:var(--ac);border-radius:3px;text-decoration:none}
+.acard.sel{transform:scale(1.05);box-shadow:0 0 0 3px #fff,0 0 22px 2px var(--ac),0 12px 24px rgba(0,0,0,.5);z-index:2}
+.acard.sel .ainfo{transform:none;opacity:1}
+@media (hover:hover){
+  .acard:hover{transform:scale(1.05);box-shadow:0 0 0 3px #fff,0 0 22px 2px var(--ac),0 12px 24px rgba(0,0,0,.5);z-index:2}
+  .acard:hover .ainfo{transform:none;opacity:1}
+}
+
+.alist{max-width:720px;margin:0 auto}
+.arow{display:flex;align-items:center;gap:12px;width:100%;border:0;border-radius:14px;background:#141c27;color:var(--tx);padding:10px;margin-bottom:8px;text-align:left}
+.arow .at{flex:none;width:48px;height:48px;border-radius:10px;overflow:hidden;position:relative;background:#0d141d}
+.arow .at .acv{font-size:22px}
+.arow .ab{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.arow .ab b{font-size:14px}
+.arow .ab em{font-style:normal;font-size:12px;color:#b6c3d4}
+.arow .ab small{font-size:11px;color:var(--mu)}
+.arow .as{flex:none;font-size:11px;font-weight:700;padding:4px 9px;border-radius:10px;background:#243244;color:var(--mu);white-space:nowrap}
+.arow .as.ok{background:#17432b;color:#7ee2a0}
+
+#pg-game{z-index:9}
+.ghead{display:flex;gap:14px;align-items:center;max-width:720px;margin:0 auto 12px}
+.gcov{position:relative;flex:none;width:96px;height:96px;border-radius:16px;overflow:hidden;background:#141c27}
+.gcov .acv{font-size:38px}
+.gmeta{flex:1;min-width:0}
+.gmeta h2{margin:0 0 4px;font-size:20px;line-height:1.2}
+.gmeta p{margin:0;font-size:13px;color:var(--mu)}
+.gbar{height:8px;border-radius:4px;background:#1b2636;overflow:hidden;margin:10px 0 0}
+.gbar u{display:block;height:100%;background:var(--ac);border-radius:4px;text-decoration:none}
+.gstats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;max-width:720px;margin:0 auto 12px}
+.gst{background:#141c27;border-radius:14px;padding:12px 8px;text-align:center}
+.gst b{display:block;font-size:20px}
+.gst span{font-size:11px;color:var(--mu)}
+.glast{max-width:720px;margin:0 auto 12px;background:#141c27;border-radius:14px;padding:12px 14px;font-size:13px;color:var(--mu)}
+.glast b{color:var(--tx)}
+.gtabs{display:flex;gap:8px;max-width:720px;margin:0 auto 12px;overflow-x:auto;scrollbar-width:none}
+.gtabs::-webkit-scrollbar{display:none}
+.gtabs button{flex:none;border:0;border-radius:16px;padding:8px 14px;background:#161f2c;color:var(--mu);font-weight:700;font-size:13px}
+.gtabs button.on{background:var(--ac);color:#06121c}
+.ach{display:flex;gap:12px;align-items:flex-start;max-width:720px;margin:0 auto 8px;background:#141c27;border-radius:14px;padding:12px}
+.ach .aic{flex:none;width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:var(--ac);color:#06121c}
+.ach.lk .aic{background:#243244;color:var(--mu)}
+.ach .aic svg{width:24px;height:24px;fill:currentColor}
+.ach .ab{flex:1;min-width:0}
+.ach .ab b{display:block;font-size:14px}
+.ach .ab em{display:block;font-style:normal;font-size:12px;color:#b6c3d4;margin-top:2px}
+.ach .ab small{display:block;font-size:11px;color:var(--mu);margin-top:4px}
+.ach .ac{display:flex;gap:8px;margin-top:8px}
+.bt.sm{margin-top:0;padding:7px 12px;font-size:12px;border-radius:9px}
+.bt.dg{background:#5a1f26;color:#ffb3ba}
+#asheet input[type=number]{width:100%;padding:12px;border-radius:8px;border:1px solid #2b3a4e;background:#0d141d;color:var(--tx);font-size:16px}
+EOF_FILE
 cat > app/src/main/assets/js/nav.js <<'EOF_FILE'
 /* Navegação lateral (compacta e expandida), páginas e Settings. Etapa 1. */
 (function(){
@@ -1004,7 +1100,7 @@ var side=$("#side"),scrim=$("#scrim"),edge=$("#edge");
 var rmo=false;try{rmo=matchMedia("(prefers-reduced-motion: reduce)").matches}catch(e){}
 try{window.bpFx=localStorage.getItem("bp_fx")!=="0"}catch(e){window.bpFx=true}
 window.bpPage="home";
-try{window.bpVer=(window.Native&&Native.version())||"alpha0.0.9"}catch(e){window.bpVer="alpha0.0.9"}
+try{window.bpVer=(window.Native&&Native.version())||"alpha0.0.10"}catch(e){window.bpVer="alpha0.0.10"}
 var vEl=$("#ver");if(vEl)vEl.textContent=window.bpVer;
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
 
@@ -1057,7 +1153,7 @@ $("#sidetg").addEventListener("click",expandToggle);
 document.addEventListener("click",function(e){var b=e.target.closest&&e.target.closest("#navbtn,[data-menu]");if(b)toggleM()});
 
 /* ---- páginas ---- */
-function go(p){cur=p;window.bpPage=p;
+function go(p){cur=p;window.bpPage=p;if(window.Ach&&Ach.closeGame)Ach.closeGame(true);
   document.body.dataset.page=p;document.body.classList.toggle("onpage",p!=="home");
   [].forEach.call(document.querySelectorAll("#side .it"),function(b){var on=b.dataset.p===p;b.classList.toggle("on",on);if(on)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});
   [["ach","achievements"],["set","settings"]].forEach(function(k){var e=$("#pg-"+k[0]),on=p===k[1];e.classList.toggle("show",on);e.setAttribute("aria-hidden",on?"false":"true")});
@@ -1065,8 +1161,7 @@ function go(p){cur=p;window.bpPage=p;
   if(p==="settings")renderSet()}
 function games(){try{return JSON.parse(localStorage.getItem("bp_games")||"[]")}catch(e){return[]}}
 
-function renderAch(){
-  $("#ach-body").innerHTML='<div class="cd"><h3>Biblioteca de conquistas</h3><p class="mu">A grade de capas, os filtros e a página de cada jogo chegam na próxima etapa. Nenhuma conquista é exibida antes de existir uma fonte real de dados.</p><div class="rw"><span>Jogos na sua biblioteca</span><b>'+games().length+'</b></div><div class="rw"><span>Estado</span><span class="tag">Pendente · etapa 2</span></div></div>'}
+function renderAch(){if(window.Ach)Ach.render()}
 
 function tag(t,ok){return'<span class="tag'+(ok?" ok":"")+'">'+esc(t)+'</span>'}
 function pend(n){return'<span class="tag">Pendente · etapa '+n+'</span>'}
@@ -1081,20 +1176,211 @@ function renderSet(){
   '<div class="cd"><h3>Jogos e armazenamento</h3><div class="rw"><span>Jogos na biblioteca</span><b>'+games().length+'</b></div><div class="rw"><span>Pasta de ROMs</span>'+tag(fn||"Não definida")+'</div><button class="bt" id="s-lib">Importar apps e buscar capas</button></div>'+
   '<div class="cd"><h3>Notificações</h3><div class="rw"><span>Desbloqueios, sincronizações e alertas</span>'+pend(7)+'</div></div>'+
   '<div class="cd"><h3>Privacidade e segurança</h3><div class="rw"><span>Dados locais, backup e exportação</span>'+pend(4)+'</div></div>'+
-  '<div class="cd"><h3>Sobre</h3><div class="rw"><span>Versão</span><b>'+esc(window.bpVer)+'</b></div><div class="rw"><span>Aplicativo</span><span>VORTEX</span></div><div class="rw"><span>Etapa atual</span><span>1 de 8 · navegação lateral</span></div></div>';
+  '<div class="cd"><h3>Sobre</h3><div class="rw"><span>Versão</span><b>'+esc(window.bpVer)+'</b></div><div class="rw"><span>Aplicativo</span><span>VORTEX</span></div><div class="rw"><span>Etapa atual</span><span>2 de 8 · biblioteca de conquistas</span></div></div>';
   $("#s-fx").onchange=function(){window.bpFx=this.checked;try{localStorage.setItem("bp_fx",this.checked?"1":"0")}catch(e){}};
   $("#s-keys").onclick=$("#s-lib").onclick=function(){$("#mn").click()}}
 try{new MutationObserver(function(){var m=$("#msheet");if(m&&!m.classList.contains("open")&&cur==="settings")renderSet()}).observe($("#msheet"),{attributes:true,attributeFilter:["class"]})}catch(e){}
 
 /* ---- botão voltar do Android ---- */
 window.onBack=function(){
-  var ids=["csheet","lsheet","msheet","sheet"];
+  var ids=["asheet","csheet","lsheet","msheet","sheet"];
   for(var i=0;i<ids.length;i++){var e=document.getElementById(ids[i]);if(e&&e.classList.contains("open")){e.classList.remove("open");return true}}
   if(w>4){closeM();return true}
+  if(window.Ach&&Ach.back&&Ach.back())return true;
   if(cur!=="home"){go("home");return true}
   return false};
 
 setW(0);go("home");
+})();
+EOF_FILE
+cat > app/src/main/assets/js/achievements.js <<'EOF_FILE'
+/* Achievements (Etapa 2): biblioteca em grade, filtros, página do jogo e conquistas personalizadas.
+   Dados reais: jogos da biblioteca + conquistas personalizadas criadas pelo usuário (origem "Personalizada").
+   Nenhuma conquista oficial é inventada: Steam, Xbox e leitores locais chegam em etapas futuras. */
+(function(){
+"use strict";
+var $=function(s){return document.querySelector(s)};
+var KEY="bp_ach",UIKEY="bp_achui";
+var st={view:"games",q:"",plat:"",sort:"name",sel:null,game:null,gtab:"all"};
+var db={},instSet=null,qt=0;
+try{var u=JSON.parse(localStorage.getItem(UIKEY)||"{}");if(u.view)st.view=u.view;if(u.sort)st.sort=u.sort;if(u.plat!=null)st.plat=u.plat}catch(e){}
+function saveUi(){try{localStorage.setItem(UIKEY,JSON.stringify({view:st.view,sort:st.sort,plat:st.plat}))}catch(e){}}
+function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
+function norm(s){return String(s||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"")}
+function games(){try{return JSON.parse(localStorage.getItem("bp_games")||"[]")}catch(e){return[]}}
+function loadDb(){try{db=JSON.parse(localStorage.getItem(KEY)||"{}")||{}}catch(e){db={}}}
+function saveDb(){try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){toast("Sem espaço para salvar")}}
+function toast(m){var t=$("#toast");if(!t)return;t.textContent=m;t.classList.add("on");clearTimeout(toast.h);toast.h=setTimeout(function(){t.classList.remove("on")},2600)}
+function grad(h){h=+h||200;return"linear-gradient(160deg,hsl("+h+" 70% 48%),hsl("+((h+50)%360)+" 60% 14%))"}
+function cmp(a,b){return String(a.name).localeCompare(String(b.name),"pt-BR")}
+function fmt(ts){if(!ts)return"";var d=new Date(ts);return d.toLocaleDateString("pt-BR")+" "+d.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})}
+var ICO_TROPHY='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 5h-2V3H7v2H5c-1.1 0-2 .9-2 2v1c0 2.55 1.92 4.63 4.39 4.94.63 1.5 1.98 2.63 3.61 2.96V19H7v2h10v-2h-4v-3.1c1.63-.33 2.98-1.46 3.61-2.96C19.08 12.63 21 10.55 21 8V7c0-1.1-.9-2-2-2zM5 8V7h2v3.82C5.84 10.4 5 9.3 5 8zm14 0c0 1.3-.84 2.4-2 2.82V7h2v1z"/></svg>';
+var ICO_LOCK='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/></svg>';
+
+/* ---- dados derivados ---- */
+function platOf(g){if(g.emu&&g.emu.pkg)return({ppsspp:"PSP",nether:"PS2",duck:"PS1",yuzu:"Switch"})[g.emu.preset]||"Emulador";return"Android"}
+function isInst(g){
+  if(g.emu&&g.emu.pkg)return !!g.rom&&(!instSet||instSet.has(g.emu.pkg));
+  return !!g.pkg&&(!instSet||instSet.has(g.pkg))}
+function achOf(g){return db[g.id]||[]}
+function stats(g){var a=achOf(g),u=a.filter(function(x){return x.unlocked}),last=0;
+  u.forEach(function(x){if(x.ts>last)last=x.ts});
+  return{total:a.length,unl:u.length,pct:a.length?Math.round(u.length/a.length*100):0,last:last}}
+function visible(a){return !(a.secret&&!a.unlocked)}
+
+function gameList(){
+  var l=games();
+  if(st.view==="inst")l=l.filter(isInst);
+  if(st.plat)l=l.filter(function(g){return platOf(g)===st.plat});
+  if(st.q){var q=norm(st.q);l=l.filter(function(g){return norm(g.name).indexOf(q)>-1})}
+  var s=st.sort;
+  l.sort(function(a,b){var A=stats(a),B=stats(b);
+    if(s==="progress")return B.pct-A.pct||B.unl-A.unl||cmp(a,b);
+    if(s==="count")return B.total-A.total||cmp(a,b);
+    if(s==="recent")return B.last-A.last||cmp(a,b);
+    return cmp(a,b)});
+  return l}
+function achItems(){
+  var out=[],q=norm(st.q);
+  games().forEach(function(g){
+    if(st.plat&&platOf(g)!==st.plat)return;
+    achOf(g).forEach(function(a){
+      if(st.view==="unl"&&!a.unlocked)return;
+      if(st.view==="loc"&&a.unlocked)return;
+      if(q&&norm(a.name+" "+(visible(a)?a.desc:"")+" "+g.name).indexOf(q)<0)return;
+      out.push({g:g,a:a,s:stats(g)})})});
+  var s=st.sort;
+  out.sort(function(x,y){
+    if(s==="progress")return y.s.pct-x.s.pct||String(x.a.name).localeCompare(String(y.a.name),"pt-BR");
+    if(s==="count")return y.s.total-x.s.total||String(x.a.name).localeCompare(String(y.a.name),"pt-BR");
+    if(s==="recent")return (y.a.ts||0)-(x.a.ts||0)||String(x.a.name).localeCompare(String(y.a.name),"pt-BR");
+    return String(x.a.name).localeCompare(String(y.a.name),"pt-BR")});
+  return out}
+
+/* ---- barra superior ---- */
+var VIEWS=[["inst","Jogos instalados"],["games","Todos os jogos"],["ach","Todas as conquistas"],["unl","Desbloqueadas"],["loc","Bloqueadas"]];
+var SORTS=[["name","Nome"],["progress","Progresso"],["count","Qtd. de conquistas"],["recent","Desbloqueio recente"]];
+function counts(){
+  var gs=games(),tot=0,unl=0;
+  gs.forEach(function(g){var s=stats(g);tot+=s.total;unl+=s.unl});
+  return{inst:gs.filter(isInst).length,games:gs.length,ach:tot,unl:unl,loc:tot-unl}}
+function barHtml(){
+  var c=counts(),plats={};
+  games().forEach(function(g){plats[platOf(g)]=1});
+  var h='<div class="abar"><div class="achips" id="achips">';
+  VIEWS.forEach(function(v){h+='<button data-v="'+v[0]+'">'+v[1]+'<small>'+c[v[0]]+'</small></button>'});
+  h+='</div><div class="atools"><input type="search" id="aq" placeholder="Pesquisar" autocomplete="off" value="'+esc(st.q)+'">';
+  h+='<select id="apl"><option value="">Todas as plataformas</option>';
+  Object.keys(plats).sort().forEach(function(p){h+='<option value="'+esc(p)+'"'+(st.plat===p?" selected":"")+'>'+esc(p)+'</option>'});
+  h+='</select><select id="aso">';
+  SORTS.forEach(function(s){h+='<option value="'+s[0]+'"'+(st.sort===s[0]?" selected":"")+'>'+s[1]+'</option>'});
+  return h+'</select></div></div><div id="acontent"></div>'}
+
+/* ---- conteúdo ---- */
+function cover(g){
+  if(g.cover)return'<img class="acv" src="'+esc(g.cover)+'" alt="" loading="lazy" decoding="async">';
+  return'<div class="acv ph" style="background:'+grad(g.hue)+'"><span>'+esc(String(g.name||"?").charAt(0).toUpperCase())+'</span></div>'}
+function empty(m){return'<div class="aemp">'+m+'</div>'}
+function paintGrid(c){
+  var l=gameList();
+  if(!games().length){c.innerHTML=empty("Sua biblioteca está vazia. Adicione jogos na Home para vê-los aqui.");return}
+  if(!l.length){c.innerHTML=empty(st.view==="inst"&&!st.q&&!st.plat?"Nenhum jogo instalado foi identificado. Veja a aba Todos os jogos.":"Nenhum jogo encontrado com esses filtros.");return}
+  var h='<div class="agrid" id="agrid">';
+  l.forEach(function(g){var s=stats(g);
+    h+='<button class="acard'+(st.sel===g.id?" sel":"")+'" data-id="'+esc(g.id)+'" aria-label="'+esc(g.name)+'">'+cover(g)+
+       '<div class="ainfo"><b>'+esc(g.name)+'</b><span>'+(s.total?s.pct+"% concluído":"Sem conquistas")+'</span><span>'+s.unl+" / "+s.total+' conquistas</span><i><u style="width:'+s.pct+'%"></u></i></div></button>'});
+  c.innerHTML=h+"</div>"}
+function paintList(c){
+  var l=achItems();
+  if(!l.length){
+    var any=counts().ach>0;
+    c.innerHTML=empty(any?"Nenhuma conquista encontrada com esses filtros.":"Nenhuma conquista ainda. Abra um jogo na aba Todos os jogos e crie conquistas personalizadas. Conquistas oficiais (Steam, leitores locais) chegam nas próximas etapas.");return}
+  var h='<div class="alist">';
+  l.forEach(function(x){var a=x.a;
+    h+='<button class="arow" data-g="'+esc(x.g.id)+'"><span class="at">'+cover(x.g)+'</span><span class="ab"><b>'+esc(a.name)+'</b><em>'+esc(visible(a)?(a.desc||"Sem descrição"):"Conquista secreta")+'</em><small>'+esc(x.g.name)+' · Personalizada'+(a.unlocked&&a.ts?" · "+fmt(a.ts):"")+'</small></span><span class="as'+(a.unlocked?" ok":"")+'">'+(a.unlocked?"Desbloqueada":"Bloqueada")+'</span></button>'});
+  c.innerHTML=h+"</div>"}
+function paint(){
+  var c=$("#acontent");if(!c)return;
+  [].forEach.call(document.querySelectorAll("#achips button"),function(b){b.classList.toggle("on",b.dataset.v===st.view)});
+  if(st.view==="inst"||st.view==="games")paintGrid(c);else paintList(c)}
+
+function render(){
+  loadDb();instSet=null;
+  try{if(window.Native&&Native.installedPkgs)instSet=new Set(JSON.parse(Native.installedPkgs()))}catch(e){instSet=null}
+  var body=$("#ach-body");if(!body)return;
+  body.innerHTML=barHtml();
+  [].forEach.call(document.querySelectorAll("#achips button"),function(b){b.onclick=function(){st.view=b.dataset.v;st.sel=null;saveUi();paint()}});
+  $("#aq").oninput=function(){var v=this.value;clearTimeout(qt);qt=setTimeout(function(){st.q=v.trim();paint()},120)};
+  $("#apl").onchange=function(){st.plat=this.value;saveUi();paint()};
+  $("#aso").onchange=function(){st.sort=this.value;saveUi();paint()};
+  $("#acontent").addEventListener("click",function(e){
+    var c=e.target.closest(".acard");
+    if(c){var id=c.dataset.id;
+      if(st.sel===id)openGame(id);
+      else{st.sel=id;[].forEach.call(document.querySelectorAll(".acard"),function(x){x.classList.toggle("sel",x===c)})}
+      return}
+    var r=e.target.closest(".arow");if(r)openGame(r.dataset.g)});
+  paint()}
+
+/* ---- página do jogo ---- */
+function findGame(id){return games().filter(function(g){return g.id===id})[0]}
+function openGame(id){st.game=id;st.gtab="all";paintGame();var p=$("#pg-game");p.classList.add("show");p.setAttribute("aria-hidden","false")}
+function closeGame(silent){
+  var p=$("#pg-game");if(!p||!p.classList.contains("show"))return false;
+  p.classList.remove("show");p.setAttribute("aria-hidden","true");st.game=null;
+  if(!silent){var b=$("#ach-body");if(b&&b.firstChild){var sc=b.scrollTop;render();b.scrollTop=sc}}
+  return true}
+function achRow(a){
+  var lk=!a.unlocked;
+  return'<div class="ach'+(lk?" lk":"")+'"><div class="aic">'+(lk?ICO_LOCK:ICO_TROPHY)+'</div><div class="ab"><b>'+esc(a.name)+'</b><em>'+esc(visible(a)?(a.desc||"Sem descrição"):"Conquista secreta: a descrição aparece ao desbloquear.")+'</em>'+
+    '<small>'+(lk?"Bloqueada":"Desbloqueada"+(a.ts?" em "+fmt(a.ts):""))+' · Origem: Personalizada'+(a.pts?" · "+a.pts+" pts":"")+(a.secret?" · Secreta":"")+'</small>'+
+    '<div class="ac"><button class="bt sm" data-act="tog" data-a="'+esc(a.id)+'">'+(lk?"Desbloquear":"Bloquear")+'</button><button class="bt sm dg" data-act="del" data-a="'+esc(a.id)+'">Excluir</button></div></div></div>'}
+function paintGame(){
+  var g=findGame(st.game);if(!g){closeGame(true);return}
+  var s=stats(g),a=achOf(g).slice(),last=null;
+  a.forEach(function(x){if(x.unlocked&&(!last||x.ts>last.ts))last=x});
+  $("#gtitle").textContent=g.name;
+  var l=a;
+  if(st.gtab==="unl")l=a.filter(function(x){return x.unlocked}).sort(function(x,y){return(y.ts||0)-(x.ts||0)});
+  else if(st.gtab==="loc")l=a.filter(function(x){return !x.unlocked});
+  else if(st.gtab==="rec")l=a.filter(function(x){return x.unlocked}).sort(function(x,y){return(y.ts||0)-(x.ts||0)}).slice(0,10);
+  var h='<div class="ghead"><div class="gcov">'+cover(g)+'</div><div class="gmeta"><h2>'+esc(g.name)+'</h2><p>Plataforma: '+esc(platOf(g))+'</p><p>'+(s.total?s.pct+"% concluído":"Sem conquistas")+'</p><div class="gbar"><u style="width:'+s.pct+'%"></u></div></div></div>';
+  h+='<div class="gstats"><div class="gst"><b>'+s.total+'</b><span>Total</span></div><div class="gst"><b>'+s.unl+'</b><span>Desbloqueadas</span></div><div class="gst"><b>'+(s.total-s.unl)+'</b><span>Bloqueadas</span></div></div>';
+  h+='<div class="glast">Última conquista desbloqueada: '+(last?'<b>'+esc(last.name)+'</b> · '+fmt(last.ts):"nenhuma ainda")+'</div>';
+  h+='<div class="gtabs" id="gtabs">';
+  [["all","Todas"],["unl","Desbloqueadas"],["loc","Bloqueadas"],["rec","Recentes"]].forEach(function(t){h+='<button data-gt="'+t[0]+'"'+(st.gtab===t[0]?' class="on"':"")+'>'+t[1]+'</button>'});
+  h+='</div>';
+  if(!a.length)h+='<div class="aemp">Este jogo ainda não tem conquistas. Fontes oficiais (Steam, leitores locais) chegam nas próximas etapas; por enquanto você pode criar conquistas personalizadas.</div>';
+  else if(!l.length)h+='<div class="aemp">Nenhuma conquista neste filtro.</div>';
+  else l.forEach(function(x){h+=achRow(x)});
+  h+='<div style="max-width:720px;margin:12px auto 0"><button class="bt" id="gadd">Adicionar conquista personalizada</button></div>';
+  $("#gbody").innerHTML=h}
+
+/* ---- ações ---- */
+function bindGame(){
+  $("#gback").addEventListener("click",function(){closeGame()});
+  $("#gbody").addEventListener("click",function(e){
+    var t=e.target.closest("[data-gt]");
+    if(t){st.gtab=t.dataset.gt;paintGame();return}
+    if(e.target.closest("#gadd")){openAdd();return}
+    var b=e.target.closest("[data-act]");if(!b)return;
+    var list=db[st.game]||[],a=list.filter(function(x){return x.id===b.dataset.a})[0];if(!a)return;
+    if(b.dataset.act==="tog"){a.unlocked=!a.unlocked;a.ts=a.unlocked?Date.now():null;saveDb();paintGame();toast(a.unlocked?"Conquista desbloqueada":"Conquista bloqueada")}
+    else if(b.dataset.act==="del"){if(confirm("Excluir esta conquista?")){db[st.game]=list.filter(function(x){return x!==a});saveDb();paintGame()}}})}
+function openAdd(){
+  $("#fa_name").value="";$("#fa_desc").value="";$("#fa_pts").value="";$("#fa_sec").checked=false;
+  $("#asheet").classList.add("open")}
+function bindAdd(){
+  $("#fa_cancel").onclick=function(){$("#asheet").classList.remove("open")};
+  $("#fa_save").onclick=function(){
+    var n=$("#fa_name").value.trim();if(!n){toast("Dê um nome à conquista");return}
+    var p=parseInt($("#fa_pts").value,10);
+    var a={id:"a"+Date.now().toString(36)+Math.random().toString(36).slice(2,6),name:n,desc:$("#fa_desc").value.trim(),pts:p>0?p:0,secret:$("#fa_sec").checked,unlocked:false,ts:null,src:"custom"};
+    (db[st.game]=db[st.game]||[]).push(a);saveDb();
+    $("#asheet").classList.remove("open");paintGame();toast("Conquista criada")}}
+
+window.Ach={render:render,closeGame:closeGame,back:function(){return closeGame()}};
+bindGame();bindAdd();
 })();
 EOF_FILE
 cat > app/src/main/res/values/colors.xml <<'EOF_FILE'
