@@ -25,8 +25,8 @@ android {
         applicationId = "app.vortex.launcher"
         minSdk = 24
         targetSdk = 34
-        versionCode = 14
-        versionName = "alpha0.0.14"
+        versionCode = 15
+        versionName = "alpha0.0.15"
     }
     signingConfigs {
         create("vortex") {
@@ -480,7 +480,7 @@ class MainActivity : Activity() {
                     if (!url.startsWith("https://")) throw Exception("somente https")
                     val c = URL(url).openConnection() as HttpURLConnection
                     c.requestMethod = method
-                    c.setRequestProperty("User-Agent", "VORTEX/alpha0.0.13 (Android)")
+                    c.setRequestProperty("User-Agent", "VORTEX/alpha0.0.15 (Android)")
                     c.connectTimeout = 15000
                     c.readTimeout = 25000
                     val h = JSONObject(if (headers.isEmpty()) "{}" else headers)
@@ -1501,7 +1501,7 @@ var side=$("#side"),scrim=$("#scrim"),edge=$("#edge");
 var rmo=false;try{rmo=matchMedia("(prefers-reduced-motion: reduce)").matches}catch(e){}
 try{window.bpFx=localStorage.getItem("bp_fx")!=="0"}catch(e){window.bpFx=true}
 window.bpPage="home";
-try{window.bpVer=(window.Native&&Native.version())||"alpha0.0.14"}catch(e){window.bpVer="alpha0.0.14"}
+try{window.bpVer=(window.Native&&Native.version())||"alpha0.0.15"}catch(e){window.bpVer="alpha0.0.15"}
 var vEl=$("#ver");if(vEl)vEl.textContent=window.bpVer;
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
 
@@ -1981,7 +1981,7 @@ var SVC=[
 SVC.push({id:"xbox",name:"Xbox (OpenXBL)",use:"conquistas de jogos Xbox, por um serviço de terceiros (experimental)",fields:[["bp_xblkey","Chave de API do OpenXBL",true]],url:"https://xbl.io/",
   how:["Entre em xbl.io e faça login com a conta Microsoft do seu Xbox (o login acontece na página da Microsoft; o VORTEX nunca vê sua senha).","No seu perfil do xbl.io, crie uma chave de API e cole aqui.","Só entram jogos que estão no seu histórico do Xbox, com o mesmo nome do jogo na biblioteca. Este módulo é experimental."],
   test:function(){var k=ls("bp_xblkey");if(!k)return Promise.resolve(bad("Cole a chave primeiro"));
-    return Net.req("GET","https://api.xbl.io/api/v2/account",{"X-Authorization":k,"Accept":"application/json"}).then(function(r){
+    return Net.req("GET","https://xbl.io/api/v2/account",{"X-Authorization":k,"Accept":"application/json"}).then(function(r){
       if(r.err)return bad(r.err);if(r.status===401||r.status===403)return bad("Chave inválida (HTTP "+r.status+")");
       var j=jparse(r.body);if(r.status!==200||j==null)return bad("O OpenXBL respondeu HTTP "+r.status);
       var m=String(r.body).match(/"Gamertag"\s*,\s*"value"\s*:\s*"([^"]+)"|"id"\s*:\s*"Gamertag"\s*,\s*"value"\s*:\s*"([^"]+)"/);
@@ -2720,7 +2720,7 @@ function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return
 function jparse(s){try{return JSON.parse(s)}catch(e){return null}}
 function ls(k){try{return localStorage.getItem(k)||""}catch(e){return""}}
 function toast(m){var t=$("#toast");if(!t)return;t.textContent=m;t.classList.add("on");clearTimeout(toast.h);toast.h=setTimeout(function(){t.classList.remove("on")},3000)}
-var BASE="https://api.xbl.io/api/v2",DAY=86400000;
+var BASE="https://xbl.io/api/v2",DAY=86400000;
 function hasDb(){return !!(window.DB&&DB.available)}
 function key(){return ls("bp_xblkey")}
 function configured(){return !!key()}
@@ -2751,29 +2751,42 @@ function titles(xuid){
   return call("/player/titleHistory/"+xuid).then(function(r){
     if(r.err)return{err:r.err};
     var arr=findArr(r.data,"titleId")||[];
-    var l=arr.map(function(t){return{id:String(t.titleId),name:String(t.name||""),img:String(t.displayImage||"")}}).filter(function(t){return t.id&&t.name});
+    var l=arr.map(function(t){return{id:String(t.titleId),name:String(t.name||""),img:String(t.displayImage||""),dev:Array.isArray(t.devices)?t.devices.join(","):String(t.devices||"")}}).filter(function(t){return t.id&&t.name});
     if(hasDb())DB.cacheSet("xbox:titles",l);
     return l})}
 function ts(s){if(!s)return null;var t=Date.parse(s);return(isNaN(t)||t<9.46e11)?null:t}
 function link(gid,t){
-  return DB.x("INSERT OR REPLACE INTO links(game_id,source,ext_game_id,title,console_id,console_name,image,num_ach,linked_at,meta) VALUES(?,?,?,?,?,?,?,?,?,?)",[gid,"xbox",t.id,t.name,0,"Xbox",t.img||"",0,Date.now(),"{}"])}
+  return DB.x("INSERT OR REPLACE INTO links(game_id,source,ext_game_id,title,console_id,console_name,image,num_ach,linked_at,meta) VALUES(?,?,?,?,?,?,?,?,?,?)",[gid,"xbox",t.id,t.name,0,"Xbox",t.img||"",0,Date.now(),JSON.stringify({dev:t.dev||""})])}
 function getLink(gid){return hasDb()?DB.q("SELECT * FROM links WHERE game_id=? AND source='xbox'",[gid])[0]||null:null}
 function log(gid,ok,m){if(hasDb())DB.x("INSERT INTO sync_runs(source,game_id,at,ok,message) VALUES(?,?,?,?,?)",["xbox",gid,Date.now(),ok?1:0,m||""])}
 function refresh(){if(window.Ach&&Ach.refresh)Ach.refresh()}
+function getAch(xuid,id,dev){
+  var paths=["/achievements/player/"+xuid+"/title/"+id,"/achievements/x360/"+xuid+"/title/"+id];
+  if(/360/i.test(dev||""))paths.reverse();
+  function tryP(i){
+    return call(paths[i]).then(function(r){
+      var arr=r.data?(findArr(r.data,"progressState")||findArr(r.data,"name")||[]):[];
+      if(arr.length)return{arr:arr};
+      if(i+1<paths.length)return tryP(i+1);
+      return{err:r.err||"O OpenXBL não devolveu conquistas para este jogo"}})}
+  return tryP(0)}
 function syncGame(gid){
   var lk=getLink(gid);if(!lk)return Promise.resolve({ok:false,msg:"Jogo ainda não vinculado ao Xbox"});
+  var meta0=jparse(lk.meta)||{};
   return getXuid().then(function(x){
     if(x.err){log(gid,false,x.err);return{ok:false,msg:x.err}}
-    return call("/achievements/player/"+x.xuid+"/title/"+lk.ext_game_id).then(function(r){
+    return getAch(x.xuid,lk.ext_game_id,meta0.dev).then(function(r){
       if(r.err){log(gid,false,r.err);return{ok:false,msg:r.err}}
-      var arr=findArr(r.data,"progressState")||findArr(r.data,"name")||[];
-      if(!arr.length){var m="O OpenXBL não devolveu conquistas para este jogo";log(gid,false,m);return{ok:false,msg:m}}
-      var prev={};DB.q("SELECT ext_id,unlocked FROM achievements WHERE game_id=? AND source='xbox'",[gid]).forEach(function(p){prev[p.ext_id]=p.unlocked});
+      var arr=r.arr,prev={};
+      DB.q("SELECT ext_id,unlocked FROM achievements WHERE game_id=? AND source='xbox'",[gid]).forEach(function(p){prev[p.ext_id]=p.unlocked});
       var L=[],got=0,ids=[];
       arr.forEach(function(a,i){
-        var id=String(a.id!==undefined?a.id:a.name),has=a.progressState==="Achieved"||!!ts(a.progression&&a.progression.timeUnlocked)&&a.progressState!=="NotStarted",at=has?ts(a.progression&&a.progression.timeUnlocked)||Date.now():null,
-          assets=a.mediaAssets||[],icon=((assets.filter(function(m){return m.type==="Icon"})[0]||assets[0]||{}).url)||"",
-          gs=0;(a.rewards||[]).forEach(function(w){if(!w.type||/gamerscore/i.test(w.type))gs=Number(w.value)||gs});
+        var tu=ts(a.progression&&a.progression.timeUnlocked)||ts(a.timeUnlocked),
+          has=a.progressState==="Achieved"||a.unlocked===true||a.isUnlocked===true||(!!tu&&a.progressState!=="NotStarted"),
+          at=has?(tu||Date.now()):null,id=String(a.id!==undefined?a.id:a.name),
+          assets=a.mediaAssets||[],icon=((assets.filter(function(m){return m.type==="Icon"})[0]||assets[0]||{}).url)||a.imageUrl||a.icon||"",gs=0;
+        (a.rewards||[]).forEach(function(w){if(!w.type||/gamerscore/i.test(w.type))gs=Number(w.value)||gs});
+        if(!gs)gs=Number(a.gamerscore||a.gamerScore||0)||0;
         var desc=has?(a.description||a.lockedDescription||""):(a.lockedDescription||a.description||""),
           extra=JSON.stringify({pr:a.rarity&&a.rarity.currentPercentage!==undefined?Number(a.rarity.currentPercentage):null});
         ids.push(id);if(has)got++;
@@ -2781,7 +2794,8 @@ function syncGame(gid){
         L.push(["UPDATE achievements SET title=?,description=?,points=?,secret=?,badge=?,order_idx=?,unlocked=?,unlocked_at=?,extra=? WHERE game_id=? AND source='xbox' AND ext_id=?",[String(a.name||""),desc,gs,a.isSecret?1:0,icon,i,has?1:0,at,extra,gid,id]]);
         if(has&&!prev[id])L.push(["INSERT INTO history(game_id,source,ext_id,title,at,kind) VALUES(?,?,?,?,?,?)",[gid,"xbox",id,String(a.name||""),at,"unlock"]])});
       if(ids.length&&ids.length<900)L.push(["DELETE FROM achievements WHERE game_id=? AND source='xbox' AND ext_id NOT IN ("+ids.map(function(){return"?"}).join(",")+")",[gid].concat(ids)]);
-      L.push(["UPDATE links SET num_ach=?,meta=? WHERE game_id=? AND source='xbox'",[arr.length,JSON.stringify({sync:Date.now()}),gid]]);
+      meta0.sync=Date.now();
+      L.push(["UPDATE links SET num_ach=?,meta=? WHERE game_id=? AND source='xbox'",[arr.length,JSON.stringify(meta0),gid]]);
       L.push(["INSERT INTO sync_runs(source,game_id,at,ok,message) VALUES(?,?,?,?,?)",["xbox",gid,Date.now(),1,got+" de "+arr.length]]);
       var ok=DB.batch(L);refresh();
       return ok?{ok:true,msg:got+" de "+arr.length+" conquistas",got:got,total:arr.length}:{ok:false,msg:"Falha ao gravar no banco"}})})}
