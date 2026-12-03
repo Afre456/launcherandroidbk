@@ -25,8 +25,8 @@ android {
         applicationId = "app.vortex.launcher"
         minSdk = 24
         targetSdk = 34
-        versionCode = 13
-        versionName = "alpha0.0.13"
+        versionCode = 14
+        versionName = "alpha0.0.14"
     }
     signingConfigs {
         create("vortex") {
@@ -231,6 +231,7 @@ class MainActivity : Activity() {
     fun igdbItems(kind: String, g: JSONArray): JSONArray {
         val out = JSONArray()
         val base = "https://images.igdb.com/igdb/image/upload/t_"
+        if (kind == "logo" || kind == "icon") return out
         val wantCover = kind == "cover" || kind == "bgp"
         val wantWide = kind != "cover"
         if (wantCover) {
@@ -262,7 +263,9 @@ class MainActivity : Activity() {
         val gid = s.getJSONObject(0).getInt("id")
         val urls = ArrayList<String>()
         if (kind == "cover" || kind == "bgp") urls.add("https://www.steamgriddb.com/api/v2/grids/game/" + gid + "?dimensions=600x900,342x482,660x930")
-        if (kind != "cover") urls.add("https://www.steamgriddb.com/api/v2/heroes/game/" + gid)
+        if (kind == "bg" || kind == "bgp" || kind == "hero") urls.add("https://www.steamgriddb.com/api/v2/heroes/game/" + gid)
+        if (kind == "logo") urls.add("https://www.steamgriddb.com/api/v2/logos/game/" + gid)
+        if (kind == "icon") urls.add("https://www.steamgriddb.com/api/v2/icons/game/" + gid)
         for (u in urls) {
             val d = JSONObject(http(u, key)).getJSONArray("data")
             for (n in 0 until minOf(d.length(), 24)) {
@@ -279,8 +282,9 @@ class MainActivity : Activity() {
         val sc = Bitmap.createScaledBitmap(bmp, tw, (bmp.height * tw.toFloat() / bmp.width).toInt(), true)
         val dir = File(filesDir, "img")
         dir.mkdirs()
-        val f = File(dir, tag + "_" + System.currentTimeMillis() + ".jpg")
-        f.outputStream().use { sc.compress(Bitmap.CompressFormat.JPEG, 86, it) }
+        val png = tag == "logo" || tag == "icon"
+        val f = File(dir, tag + "_" + System.currentTimeMillis() + (if (png) ".png" else ".jpg"))
+        f.outputStream().use { if (png) sc.compress(Bitmap.CompressFormat.PNG, 100, it) else sc.compress(Bitmap.CompressFormat.JPEG, 86, it) }
         return "file://" + f.absolutePath
     }
 
@@ -719,7 +723,7 @@ class MainActivity : Activity() {
             thread {
                 var d = ""
                 var err = ""
-                try { d = saveImg(url, if (kind == "cover") 600 else 1600, kind) } catch (e: Exception) { err = e.message ?: "erro" }
+                try { d = saveImg(url, if (kind == "cover") 600 else if (kind == "logo") 800 else if (kind == "icon") 256 else 1600, kind) } catch (e: Exception) { err = e.message ?: "erro" }
                 runJs("window.onPicked(" + JSONObject.quote(kind) + "," + JSONObject.quote(d) + "," + JSONObject.quote(err) + ")")
             }
         }
@@ -737,7 +741,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 // Banco central do VORTEX (SQLite). Compatível com o SQLite do Android 7 em diante.
-class Db(private val ctx: Context) : SQLiteOpenHelper(ctx, "vortex.db", null, 1) {
+class Db(private val ctx: Context) : SQLiteOpenHelper(ctx, "vortex.db", null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE games(id TEXT PRIMARY KEY, ord INTEGER, name TEXT NOT NULL, pkg TEXT, platform TEXT, data TEXT NOT NULL)")
         db.execSQL("CREATE TABLE achievements(id INTEGER PRIMARY KEY AUTOINCREMENT, game_id TEXT NOT NULL, source TEXT NOT NULL, ext_id TEXT NOT NULL, title TEXT, description TEXT, points INTEGER DEFAULT 0, secret INTEGER DEFAULT 0, badge TEXT, order_idx INTEGER DEFAULT 0, unlocked INTEGER DEFAULT 0, unlocked_at INTEGER, hardcore INTEGER DEFAULT 0, extra TEXT, UNIQUE(game_id, source, ext_id))")
@@ -747,9 +751,12 @@ class Db(private val ctx: Context) : SQLiteOpenHelper(ctx, "vortex.db", null, 1)
         db.execSQL("CREATE TABLE sync_runs(id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT, game_id TEXT, at INTEGER, ok INTEGER, message TEXT)")
         db.execSQL("CREATE TABLE cache(key TEXT PRIMARY KEY, value TEXT, fetched INTEGER)")
         db.execSQL("CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS game_meta(game_id TEXT PRIMARY KEY, data TEXT, fetched INTEGER)")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) db.execSQL("CREATE TABLE IF NOT EXISTS game_meta(game_id TEXT PRIMARY KEY, data TEXT, fetched INTEGER)")
+    }
 
     private fun bind(args: JSONArray): Array<Any?> {
         val a = arrayOfNulls<Any>(args.length())
@@ -813,7 +820,7 @@ class Db(private val ctx: Context) : SQLiteOpenHelper(ctx, "vortex.db", null, 1)
     fun info(): JSONObject {
         val o = JSONObject()
         o.put("bytes", ctx.getDatabasePath("vortex.db").length())
-        for (t in arrayOf("games", "achievements", "links", "history", "sync_runs", "cache")) o.put(t, count(t))
+        for (t in arrayOf("games", "achievements", "links", "history", "sync_runs", "cache", "game_meta")) o.put(t, count(t))
         return o
     }
 }
@@ -864,10 +871,10 @@ canvas{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
 .tabs button{background:none;border:0;color:inherit;font:inherit;padding:6px 4px;border-bottom:2px solid transparent;transition:color .2s,border-color .2s}
 .tabs button.on{color:var(--tx);border-color:var(--ac)}
 .hint{text-align:center;font-size:11px;color:var(--mu);opacity:.7;padding-bottom:4px}
-#sheet,#msheet,#lsheet,#csheet,#asheet,#rsheet{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:flex-end;justify-content:center;opacity:0;pointer-events:none;transition:opacity .25s;z-index:10}
-#sheet.open,#msheet.open,#lsheet.open,#csheet.open,#asheet.open,#rsheet.open{opacity:1;pointer-events:auto}
+#sheet,#msheet,#lsheet,#csheet,#asheet,#rsheet,#vsheet{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:flex-end;justify-content:center;opacity:0;pointer-events:none;transition:opacity .25s;z-index:10}
+#sheet.open,#msheet.open,#lsheet.open,#csheet.open,#asheet.open,#rsheet.open,#vsheet.open{opacity:1;pointer-events:auto}
 .panel{width:min(520px,100%);max-height:92%;overflow:auto;background:#141c27;border-radius:16px 16px 0 0;padding:18px 18px calc(18px + env(safe-area-inset-bottom,0px));transform:translateY(100%);transition:transform .35s cubic-bezier(.2,.8,.2,1);user-select:text}
-#sheet.open .panel,#msheet.open .panel,#lsheet.open .panel,#csheet.open .panel,#asheet.open .panel,#rsheet.open .panel{transform:none}
+#sheet.open .panel,#msheet.open .panel,#lsheet.open .panel,#csheet.open .panel,#asheet.open .panel,#rsheet.open .panel,#vsheet.open .panel{transform:none}
 .panel h3{margin:0 0 12px;font-size:18px}
 label{display:block;font-size:12px;color:var(--mu);margin:12px 0 5px}
 input[type=text]{width:100%;padding:12px;border-radius:8px;border:1px solid #2b3a4e;background:#0d141d;color:var(--tx);font-size:16px}
@@ -917,6 +924,7 @@ input[type=range]{width:100%}
 <link rel="stylesheet" href="css/nav.css">
 <link rel="stylesheet" href="css/achievements.css">
 <link rel="stylesheet" href="css/settings.css">
+<link rel="stylesheet" href="css/gamehub.css">
 <script src="js/db.js"></script>
 </head>
 <body>
@@ -936,7 +944,7 @@ input[type=range]{width:100%}
   <div class="mid">
     <div class="sect" id="sect">Jogos recentes</div>
     <div id="row"></div>
-    <div class="info"><div class="t"><h2 id="tt">—</h2><p id="mt"></p></div><button class="play" id="pl">Jogar</button></div>
+    <div class="info"><div class="t"><h2 id="tt">—</h2><p id="mt"></p></div><button class="play ghost" id="dt">Detalhes</button><button class="play" id="pl">Jogar</button></div>
     <div class="tabs" id="tabs"><button data-t="rec" class="on">Recentes</button><button data-t="fav">Favoritos</button><button data-t="all">Todos</button></div>
     <div class="hint">Deslize para navegar · toque no jogo centralizado para abrir · segure para editar</div>
   </div>
@@ -999,6 +1007,8 @@ input[type=range]{width:100%}
 <section class="page" id="pg-ach" aria-hidden="true"><div class="ph"><button class="mbtn" data-menu aria-label="Abrir menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z"/></svg></button><h1>Achievements</h1></div><div class="pb" id="ach-body"></div></section>
 <section class="page" id="pg-set" aria-hidden="true"><div class="ph"><button class="mbtn" data-menu aria-label="Abrir menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z"/></svg></button><h1>Settings</h1></div><div class="pb" id="set-body"></div></section>
 <section class="page" id="pg-game" aria-hidden="true"><div class="ph"><button class="mbtn" id="gback" aria-label="Voltar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg></button><h1 id="gtitle">Jogo</h1></div><div class="pb" id="gbody"></div></section>
+<section class="page" id="pg-hub" aria-hidden="true"><div class="pb" id="hubbody"></div></section>
+<div id="hview"><img alt=""></div>
 <div id="edge"></div>
 <div id="scrim"></div>
 <nav id="side" aria-label="Navegação"><div class="sin">
@@ -1026,6 +1036,14 @@ input[type=range]{width:100%}
   <button class="bt" id="rs_go" style="width:100%">Buscar</button>
   <div class="apps" id="rs_list"></div>
   <div class="acts"><button class="b-c" id="rs_x">Fechar</button></div>
+</div></div>
+<div id="vsheet"><div class="panel" style="max-height:94%">
+  <h3>Visual do jogo</h3>
+  <div class="tabs2"><button data-vk="hero" class="on">Fundo</button><button data-vk="logo">Logo</button><button data-vk="icon">Ícone</button><button data-vk="game">Jogo</button></div>
+  <div class="row2"><input type="text" id="vq" placeholder="Nome do jogo" autocomplete="off"><button class="b-s" id="vgo" style="flex:0 0 auto;padding:0 18px;border:0;border-radius:8px;font-weight:700;color:#fff;background:var(--ac)">Buscar</button></div>
+  <div class="small" id="vst"></div>
+  <div class="grid hw" id="vg"></div>
+  <div class="acts"><button class="b-c" id="vclr">Remover</button><button class="b-c" id="vx">Fechar</button></div>
 </div></div>
 <div id="toast"></div>
 <script>
@@ -1214,6 +1232,7 @@ $("#bnet").onclick=function(){var nm=$("#fn").value.trim();if(!isApp){toast("Dis
 $("#tc").onclick=function(){setTab("cover");runSearch()};$("#tb").onclick=function(){setTab("bg");runSearch()};
 $("#cgo").onclick=runSearch;$("#cx").onclick=function(){$("#csheet").classList.remove("open")};
 $("#ccfg").onclick=function(){$("#csheet").classList.remove("open");$("#mn").click()};
+window.bpSel=function(){return sel};window.bpLaunch=function(id){if(id)sel=id;launch()};
 window.bpRefreshAccent=function(){var g=find(sel);if(g)document.documentElement.style.setProperty("--ac","hsl("+g.hue+" 85% 60%)")};
 var bgo="p",pendO="p";
 function skind(){return ckind==="cover"?"cover":(bgo==="p"?"bgp":"bg")}
@@ -1239,6 +1258,8 @@ render();
 <script src="js/achievements.js"></script>
 <script src="js/settings.js"></script>
 <script src="js/retro.js"></script>
+<script src="js/gamehub.js"></script>
+<script src="js/xbox.js"></script>
 <script src="js/nav.js"></script>
 </body>
 </html>
@@ -1429,6 +1450,46 @@ body.reduce *,body.reduce *::before,body.reduce *::after{transition-duration:.01
 body.nohint .hint{display:none}
 body.noarrows .nav{display:none}
 EOF_FILE
+cat > app/src/main/assets/css/gamehub.css <<'EOF_FILE'
+/* Game Hub (estilo Hydra) */
+.play.ghost{background:rgba(255,255,255,.14);color:var(--tx);box-shadow:none;margin-right:8px;font-weight:700}
+#pg-hub{z-index:9;padding:0}
+#pg-hub .pb{padding:0 0 32px}
+.hhero{position:relative;height:min(44vh,270px);background-size:cover;background-position:center top;background-color:#101826}
+.hhero.cv{background-position:center}
+.hshade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(11,17,24,.55) 0%,rgba(11,17,24,0) 35%,rgba(11,17,24,.85) 82%,#0b1118 100%)}
+.hback{position:absolute;top:calc(10px + env(safe-area-inset-top,0px));left:14px}
+.hbar{position:absolute;left:0;right:0;bottom:12px;display:flex;align-items:flex-end;gap:14px;padding:0 18px}
+.hico{width:64px;height:64px;border-radius:14px;object-fit:cover;box-shadow:0 6px 18px rgba(0,0,0,.5);flex:none;background:#101826}
+.hid{min-width:0;display:flex;flex-direction:column;gap:4px}
+.hid h2{margin:0;font-size:24px;line-height:1.1;text-shadow:0 2px 12px rgba(0,0,0,.7)}
+.hlogo{max-height:84px;max-width:min(70vw,360px);object-fit:contain;object-position:left bottom;filter:drop-shadow(0 4px 12px rgba(0,0,0,.6))}
+.hid small{color:#cdd8e6;font-size:12px}
+.hact{display:flex;gap:8px;flex-wrap:wrap;padding:12px 18px 4px;max-width:720px;margin:0 auto}
+.hact .bt{margin:0}
+#htabs{padding:0 18px;margin-top:8px}
+.hsec{max-width:720px;margin:0 auto;padding:12px 18px}
+.hsyn{white-space:pre-line;font-size:14px;line-height:1.55;color:#d3dcea}
+.hvid{display:flex;gap:12px;align-items:center;background:#141c27;border-radius:12px;padding:8px;margin-bottom:8px;width:100%;border:0;color:var(--tx);text-align:left}
+.hvid .vt{position:relative;flex:none;width:128px;aspect-ratio:16/9;border-radius:8px;overflow:hidden;background:#000}
+.hvid .vt img{width:100%;height:100%;object-fit:cover;display:block}
+.hvid .vt::after{content:"\25B6";position:absolute;inset:0;display:grid;place-items:center;color:#fff;font-size:22px;text-shadow:0 2px 8px #000;background:rgba(0,0,0,.25)}
+.hshots{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.hshots img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:10px;display:block;background:#101826}
+#hview{position:fixed;inset:0;background:rgba(0,0,0,.93);z-index:25;display:none;align-items:center;justify-content:center}
+#hview.open{display:flex}
+#hview img{max-width:100%;max-height:100%;object-fit:contain}
+.grid.hw{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}
+.grid.hw .gi{aspect-ratio:16/9}
+.grid.hl{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+.grid.hl .gi{aspect-ratio:16/9;background:#1b2636}
+.grid.hl .gi img{object-fit:contain}
+.grid.hq{grid-template-columns:repeat(auto-fill,minmax(84px,1fr))}
+.grid.hq .gi{aspect-ratio:1;background:#1b2636}
+.grid.hq .gi img{object-fit:contain}
+.ach .aic.bd img{filter:none}
+.ach.lk .bdg{filter:grayscale(.6) opacity(.8)}
+EOF_FILE
 cat > app/src/main/assets/js/nav.js <<'EOF_FILE'
 /* Navegação lateral (compacta e expandida), páginas e Settings. Etapa 1. */
 (function(){
@@ -1440,7 +1501,7 @@ var side=$("#side"),scrim=$("#scrim"),edge=$("#edge");
 var rmo=false;try{rmo=matchMedia("(prefers-reduced-motion: reduce)").matches}catch(e){}
 try{window.bpFx=localStorage.getItem("bp_fx")!=="0"}catch(e){window.bpFx=true}
 window.bpPage="home";
-try{window.bpVer=(window.Native&&Native.version())||"alpha0.0.13"}catch(e){window.bpVer="alpha0.0.13"}
+try{window.bpVer=(window.Native&&Native.version())||"alpha0.0.14"}catch(e){window.bpVer="alpha0.0.14"}
 var vEl=$("#ver");if(vEl)vEl.textContent=window.bpVer;
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
 
@@ -1493,7 +1554,7 @@ $("#sidetg").addEventListener("click",expandToggle);
 document.addEventListener("click",function(e){var b=e.target.closest&&e.target.closest("#navbtn,[data-menu]");if(b)toggleM()});
 
 /* ---- páginas ---- */
-function go(p){cur=p;window.bpPage=p;if(window.Ach&&Ach.closeGame)Ach.closeGame(true);
+function go(p){cur=p;window.bpPage=p;if(window.Ach&&Ach.closeGame)Ach.closeGame(true);if(window.Hub&&Hub.close)Hub.close(true);
   document.body.dataset.page=p;document.body.classList.toggle("onpage",p!=="home");
   [].forEach.call(document.querySelectorAll("#side .it"),function(b){var on=b.dataset.p===p;b.classList.toggle("on",on);if(on)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});
   [["ach","achievements"],["set","settings"]].forEach(function(k){var e=$("#pg-"+k[0]),on=p===k[1];e.classList.toggle("show",on);e.setAttribute("aria-hidden",on?"false":"true")});
@@ -1508,9 +1569,10 @@ try{new MutationObserver(function(){var m=$("#msheet");if(m&&!m.classList.contai
 
 /* ---- botão voltar do Android ---- */
 window.onBack=function(){
-  var ids=["rsheet","asheet","csheet","lsheet","msheet","sheet"];
+  var ids=["vsheet","rsheet","asheet","csheet","lsheet","msheet","sheet"];
   for(var i=0;i<ids.length;i++){var e=document.getElementById(ids[i]);if(e&&e.classList.contains("open")){e.classList.remove("open");return true}}
   if(w>4){closeM();return true}
+  if(window.Hub&&Hub.back&&Hub.back())return true;
   if(window.Ach&&Ach.back&&Ach.back())return true;
   if(cur!=="home"){go("home");return true}
   return false};
@@ -1596,7 +1658,7 @@ function fmt(ts){if(!ts)return"";var d=new Date(ts);return d.toLocaleDateString(
 function useDb(){return !!(window.DB&&DB.available)}
 var ICO_TROPHY='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 5h-2V3H7v2H5c-1.1 0-2 .9-2 2v1c0 2.55 1.92 4.63 4.39 4.94.63 1.5 1.98 2.63 3.61 2.96V19H7v2h10v-2h-4v-3.1c1.63-.33 2.98-1.46 3.61-2.96C19.08 12.63 21 10.55 21 8V7c0-1.1-.9-2-2-2zM5 8V7h2v3.82C5.84 10.4 5 9.3 5 8zm14 0c0 1.3-.84 2.4-2 2.82V7h2v1z"/></svg>';
 var ICO_LOCK='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/></svg>';
-var SRC={custom:"Personalizada",retro:"RetroAchievements",steam:"Steam",vortex:"VORTEX Achievements",local:"Leitor local"};
+var SRC={custom:"Personalizada",retro:"RetroAchievements",steam:"Steam",vortex:"VORTEX Achievements",local:"Leitor local",xbox:"Xbox"};
 var TYPE={progression:"Progressão",win_condition:"Vitória",missable:"Perdível"};
 function srcName(a){return SRC[a.src||"custom"]||"Outra fonte"}
 function own(a){return !a.src||a.src==="custom"}
@@ -1701,6 +1763,7 @@ function paintGrid(c){
        '<div class="ainfo"><b>'+esc(g.name)+'</b><span>'+(s.total?s.pct+"% concluído":"Sem conquistas")+'</span><span>'+s.unl+" / "+s.total+' conquistas</span><i><u style="width:'+s.pct+'%"></u></i></div></button>'});
   c.innerHTML=h+"</div>"}
 function badge(a,size){
+  if(a.src==="xbox"&&a.badge)return'<img class="bdg" src="'+esc(a.badge)+'" alt="" loading="lazy" decoding="async">';
   if(a.src==="retro"&&a.badge&&window.Retro)return'<img class="bdg" src="'+esc(Retro.badgeUrl(a.badge,a.unlocked))+'" alt="" loading="lazy" decoding="async">';
   return a.unlocked?ICO_TROPHY:ICO_LOCK}
 function paintList(c){
@@ -1710,7 +1773,7 @@ function paintList(c){
     c.innerHTML=empty(any?"Nenhuma conquista encontrada com esses filtros.":"Nenhuma conquista ainda. Abra um jogo, crie conquistas personalizadas ou vincule um jogo de emulador ao RetroAchievements.");return}
   var h='<div class="alist">';
   l.forEach(function(x){var a=x.a;
-    h+='<button class="arow" data-g="'+esc(x.g.id)+'"><span class="at'+(a.src==="retro"?" bd":"")+'">'+(a.src==="retro"&&a.badge?badge(a):cover(x.g))+'</span><span class="ab"><b>'+esc(a.name)+'</b><em>'+esc(visible(a)?(a.desc||"Sem descrição"):"Conquista secreta")+'</em><small>'+esc(x.g.name)+' · '+srcName(a)+(a.unlocked&&a.ts?" · "+fmt(a.ts):"")+'</small></span><span class="as'+(a.unlocked?" ok":"")+'">'+(a.unlocked?"Desbloqueada":"Bloqueada")+'</span></button>'});
+    h+='<button class="arow" data-g="'+esc(x.g.id)+'"><span class="at'+((a.src==="retro"||a.src==="xbox")?" bd":"")+'">'+((a.src==="retro"||a.src==="xbox")&&a.badge?badge(a):cover(x.g))+'</span><span class="ab"><b>'+esc(a.name)+'</b><em>'+esc(visible(a)?(a.desc||"Sem descrição"):"Conquista secreta")+'</em><small>'+esc(x.g.name)+' · '+srcName(a)+(a.unlocked&&a.ts?" · "+fmt(a.ts):"")+'</small></span><span class="as'+(a.unlocked?" ok":"")+'">'+(a.unlocked?"Desbloqueada":"Bloqueada")+'</span></button>'});
   c.innerHTML=h+"</div>"}
 function paint(){
   var c=$("#acontent");if(!c)return;
@@ -1738,7 +1801,7 @@ function render(){
       else{st.sel=id;[].forEach.call(document.querySelectorAll(".acard"),function(x){x.classList.toggle("sel",x===c)})}
       return}
     var r=e.target.closest(".arow");if(r)openGame(r.dataset.g)});
-  paint();showRa();autoRun(false)}
+  paint();showRa();autoRun(false);xbRun(false)}
 function refresh(){loadDb();updChips();paint();if(st.game)paintGame()}
 
 /* ---- RetroAchievements: estado e automação ---- */
@@ -1751,6 +1814,7 @@ function showRa(){
   var sum=DB.kvGet("ra:summary"),last=Number(DB.kvGet("ra:last")||0),pend=Retro.pending().length;
   e.innerHTML='<span>RetroAchievements: '+esc(sum||"ainda não sincronizado")+(last?" · "+fmt(last):"")+'</span>'+
     '<button class="bt ghost sm" data-rast="now" style="margin:0">Atualizar agora</button>'+(pend?'<button class="bt sm" data-rast="pend" style="margin:0">Revisar '+pend+' pendente(s)</button>':"")}
+function xbRun(force){if(window.Xbox&&useDb()&&Xbox.configured())Xbox.autoAll({force:force,onMsg:setRast}).then(function(r){if(r&&!r.skip)refresh()})}
 function autoRun(force){
   if(!window.Retro||!useDb()||!raEmuGames().length||!Retro.configured())return;
   Retro.autoAll({force:force,onMsg:setRast}).then(function(r){showRa();if(r&&!r.skip&&!r.busy)refresh()})}
@@ -1772,8 +1836,9 @@ function achRow(a,players){
   if(a.secret)meta.push("Secreta");
   if(a.hc&&a.unlocked)meta.push("Hardcore");
   if(a.src==="retro"){if(ex.ty&&TYPE[ex.ty])meta.push(TYPE[ex.ty]);if(players&&ex.n!=null)meta.push(pct(ex.n,players)+"% dos jogadores")}
+  if(a.src==="xbox"&&ex.pr!=null)meta.push(ex.pr+"% dos jogadores");
   var how=visible(a)?(a.desc||"Sem descrição"):"Conquista secreta: a descrição aparece ao desbloquear.";
-  return'<div class="ach'+(lk?" lk":"")+'"><div class="aic'+(a.src==="retro"&&a.badge?" bd":"")+'">'+badge(a)+'</div><div class="ab"><b>'+esc(a.name)+'</b><em>'+esc(how)+'</em>'+
+  return'<div class="ach'+(lk?" lk":"")+'"><div class="aic'+((a.src==="retro"||a.src==="xbox")&&a.badge?" bd":"")+'">'+badge(a)+'</div><div class="ab"><b>'+esc(a.name)+'</b><em>'+esc(how)+'</em>'+
     '<small>'+esc(meta.join(" · "))+'</small>'+
     (own(a)?'<div class="ac"><button class="bt sm" data-act="tog" data-a="'+esc(a.id)+'">'+(lk?"Desbloquear":"Bloquear")+'</button><button class="bt sm dg" data-act="del" data-a="'+esc(a.id)+'">Excluir</button></div>':"")+'</div></div>'}
 function paintGame(){
@@ -1787,6 +1852,7 @@ function paintGame(){
   else if(st.gtab==="rec")l=a.filter(function(x){return x.unlocked}).sort(function(x,y){return(y.ts||0)-(x.ts||0)}).slice(0,10);
   var h='<div class="ghead"><div class="gcov">'+cover(g)+'</div><div class="gmeta"><h2>'+esc(g.name)+'</h2><p>Plataforma: '+esc(platOf(g))+'</p><p>'+(s.total?s.pct+"% concluído":"Sem conquistas")+'</p><div class="gbar"><u style="width:'+s.pct+'%"></u></div></div></div>';
   h+=window.Retro?Retro.panel(g):"";
+  h+=window.Xbox?Xbox.panel(g):"";
   h+='<div class="gstats"><div class="gst"><b>'+s.total+'</b><span>Total</span></div><div class="gst"><b>'+s.unl+'</b><span>Desbloqueadas</span></div><div class="gst"><b>'+(s.total-s.unl)+'</b><span>Bloqueadas</span></div></div>';
   h+='<div class="glast">Última conquista desbloqueada: '+(last?'<b>'+esc(last.name)+'</b> · '+fmt(last.ts):"nenhuma ainda")+'</div>';
   h+='<div class="gtabs" id="gtabs">';
@@ -1805,6 +1871,7 @@ function bindGame(){
   $("#gbody").addEventListener("click",function(e){
     var t=e.target.closest("[data-gt]");
     if(t){st.gtab=t.dataset.gt;paintGame();return}
+    var xb=e.target.closest("[data-xb]");if(xb){if(window.Xbox)Xbox.act(xb.dataset.xb,st.game);return}
     var ra=e.target.closest("[data-ra]");
     if(ra){if(window.Retro)Retro.act(ra.dataset.ra,st.game,findGame(st.game));return}
     if(e.target.closest("#gadd")){openAdd();return}
@@ -1823,7 +1890,7 @@ function bindAdd(){
     addCustom(st.game,{name:n,desc:$("#fa_desc").value.trim(),pts:p>0?p:0,secret:$("#fa_sec").checked,unlocked:false,ts:null,src:"custom"});
     $("#asheet").classList.remove("open");paintGame();updChips();toast("Conquista criada")}}
 
-window.Ach={render:render,refresh:refresh,closeGame:closeGame,back:function(){return closeGame()}};
+window.Ach={render:render,refresh:refresh,closeGame:closeGame,back:function(){return closeGame()},openGame:function(id){loadDb();openGame(id)},statsFor:function(id){loadDb();var g=findGame(id);return g?stats(g):null}};
 bindGame();bindAdd();
 })();
 EOF_FILE
@@ -1911,6 +1978,14 @@ var SVC=[
       if(r.err)return bad(r.err);var j=jparse(r.body);
       if(r.status===200&&j&&j.ok===true)return ok("Conectado"+(j.name?": "+j.name:"")+(j.version?" "+j.version:""));
       return bad("O site respondeu HTTP "+r.status+" sem o formato esperado")})}}];
+SVC.push({id:"xbox",name:"Xbox (OpenXBL)",use:"conquistas de jogos Xbox, por um serviço de terceiros (experimental)",fields:[["bp_xblkey","Chave de API do OpenXBL",true]],url:"https://xbl.io/",
+  how:["Entre em xbl.io e faça login com a conta Microsoft do seu Xbox (o login acontece na página da Microsoft; o VORTEX nunca vê sua senha).","No seu perfil do xbl.io, crie uma chave de API e cole aqui.","Só entram jogos que estão no seu histórico do Xbox, com o mesmo nome do jogo na biblioteca. Este módulo é experimental."],
+  test:function(){var k=ls("bp_xblkey");if(!k)return Promise.resolve(bad("Cole a chave primeiro"));
+    return Net.req("GET","https://api.xbl.io/api/v2/account",{"X-Authorization":k,"Accept":"application/json"}).then(function(r){
+      if(r.err)return bad(r.err);if(r.status===401||r.status===403)return bad("Chave inválida (HTTP "+r.status+")");
+      var j=jparse(r.body);if(r.status!==200||j==null)return bad("O OpenXBL respondeu HTTP "+r.status);
+      var m=String(r.body).match(/"Gamertag"\s*,\s*"value"\s*:\s*"([^"]+)"|"id"\s*:\s*"Gamertag"\s*,\s*"value"\s*:\s*"([^"]+)"/);
+      return ok("Conectado"+(m?": "+(m[1]||m[2]):""))})}});
 var CRED=[];SVC.forEach(function(s){s.fields.forEach(function(f){CRED.push(f[0])})});
 function configured(s){return s.fields.every(function(f){return f[3]||!!ls(f[0])})}
 function tests(){return jget("bp_tests",{})}
@@ -1920,14 +1995,15 @@ function status(s){var t=tests()[s.id];
 
 /* ---- fontes de conquistas ---- */
 function sources(){
-  var rs=status(SVC[3]),st=status(SVC[2]),vx=status(SVC[4]);
+  var rs=status(SVC[3]),st=status(SVC[2]),vx=status(SVC[4]),xb=status(SVC[5]);
   return[
    {n:"Conquistas personalizadas",d:"Criadas por você dentro do VORTEX.",t:"Ativa",c:"ok"},
    {n:"RetroAchievements",d:"Conquistas de consoles clássicos e outras mídias.",t:rs.t,c:rs.c,s:"Sincroniza os jogos de emulador vinculados na página do jogo",go:"retro"},
    {n:"Steam",d:"Biblioteca e conquistas pela API oficial.",t:st.t,c:st.c,s:"Sincronização: pendente · etapa 6",go:"steam"},
    {n:"VORTEX Achievements (site)",d:"Ports, jogos atuais e Android que não estão no RetroAchievements.",t:vx.t,c:vx.c,s:"Aguardando o lançamento do site; configuração pronta",go:"vortex"},
    {n:"Leitor local do software VORTEX",d:"Lê os arquivos de conquistas do seu projeto na pasta escolhida.",t:(hasN()&&Native.dirName&&Native.dirName("ach"))?"Pasta definida":"Sem pasta",c:"",s:"Leitura: pendente · etapa 5"},
-   {n:"Xbox / Microsoft",d:"Conquistas e Gamerscore.",t:"Pendente",c:"",s:"Etapa 8, depois de confirmar a API"},
+   {n:"Xbox (OpenXBL)",d:"Conquistas e Gamerscore de jogos Xbox, por um serviço de terceiros (experimental).",t:xb.t,c:xb.c,s:"Sincroniza os jogos com o mesmo nome do seu histórico do Xbox",go:"xbox"},
+   {n:"PlayStation (troféus)",d:"A Sony não oferece API pública. O único caminho da comunidade usa o token NPSSO, que equivale à sua senha.",t:"Não implementado",c:"",s:"Aguardando a sua decisão sobre o método"},
    {n:"Hydra",d:"Importação somente leitura.",t:"Pendente",c:"",s:"Etapa 8, depois de pesquisar o formato"}]}
 
 /* ---- util de interface ---- */
@@ -1964,7 +2040,7 @@ function secConq(){
   var b=tog("autoread",cfg.autoread,"Leitura automática dos arquivos","Pendente · etapa 5")+
    tog("autosync",cfg.autosync,"Sincronização automática","Pendente · etapa 7")+
    row("Intervalo de sincronização",sel("interval",cfg.interval,[["15","15 minutos"],["30","30 minutos"],["60","1 hora"],["180","3 horas"],["360","6 horas"],["1440","1 vez ao dia"]]),"Pendente · etapa 7")+
-   row("RetroAchievements: identificar e sincronizar",'<button class="bt sm" data-act="sync-all" style="margin:0">Executar agora</button>',"Procura todos os jogos de emulador compatíveis e atualiza as conquistas")+'<div class="st-msg" id="sync-msg"></div>'+
+   row("Identificar e sincronizar (RetroAchievements e Xbox)",'<button class="bt sm" data-act="sync-all" style="margin:0">Executar agora</button>',"Procura todos os jogos de emulador compatíveis e atualiza as conquistas")+'<div class="st-msg" id="sync-msg"></div>'+
    '<div class="rw" style="border:0;padding-bottom:0"><span><b>Leitores habilitados</b><small class="hn">Os leitores chegam na etapa 5. O formato só é importado depois de validado.</small></span></div>';
   [["json","JSON"],["jsonl","JSONL"],["xml","XML"],["ini","INI"],["txt","TXT"],["log","LOG"],["sqlite","SQLite"],["dat","DAT (apenas formatos documentados)"],["bin","BIN (apenas formatos documentados)"]].forEach(function(r){
     b+='<label class="rw"><span>'+r[1]+'</span><input type="checkbox" class="tg" data-reader="'+r[0]+'"'+(cfg.readers[r[0]]?" checked":"")+'></label>'});
@@ -2082,7 +2158,7 @@ host.addEventListener("click",function(e){
   else if(a==="restore"){if(hasN()&&Native.openFile)Native.openFile();else toast("Disponível só no app Android")}
   else if(a==="wipe-creds"){if(confirm("Apagar todas as chaves e credenciais salvas neste aparelho?")){CRED.concat(["bp_tests"]).forEach(function(k){lset(k,"")});toast("Credenciais apagadas");render()}}
   else if(a==="wipe-all"){if(confirm("Apagar TODOS os dados do VORTEX (biblioteca, conquistas, configurações, chaves e imagens)? Isso não pode ser desfeito.")){try{Native.clearImages()}catch(x){}if(window.DB&&DB.available)["games","achievements","links","history","sync_runs","cache","kv"].forEach(function(t){DB.x("DELETE FROM "+t)});try{localStorage.clear()}catch(x){}location.reload()}}
-  else if(a==="sync-all"){var sm=document.getElementById("sync-msg");if(window.Retro)Retro.autoAll({force:true,onMsg:function(m){if(sm)sm.textContent=m}}).then(function(r){var s=window.DB&&DB.available?DB.kvGet("ra:summary"):"";if(sm&&s&&r&&!r.skip)sm.textContent=s;if(sm&&r&&r.skip==="config")sm.textContent="Configure o RetroAchievements em APIs e credenciais."});else toast("Indisponível")}
+  else if(a==="sync-all"){var sm=document.getElementById("sync-msg");if(window.Retro)Retro.autoAll({force:true,onMsg:function(m){if(sm)sm.textContent=m}}).then(function(r){return window.Xbox?Xbox.autoAll({force:true,onMsg:function(m){if(sm)sm.textContent=m}}).then(function(){return r}):r}).then(function(r){var s=window.DB&&DB.available?DB.kvGet("ra:summary"):"";if(sm&&s&&r&&!r.skip)sm.textContent=s;if(sm&&r&&r.skip==="config")sm.textContent="Configure o RetroAchievements em APIs e credenciais."});else toast("Indisponível")}
   else if(a==="clear-ra"){if(window.DB&&DB.available){DB.x("DELETE FROM cache WHERE key LIKE 'ra:%'");toast("Cache limpo");render()}}
   else if(a==="releases"){var u="https://github.com/"+(cfg.repo||"").replace(/^\/+|\/+$/g,"")+"/releases";if(hasN()&&Native.openUrl&&Native.openUrl(u))return;toast("Não foi possível abrir o navegador")}});
 host.addEventListener("change",function(e){
@@ -2389,6 +2465,365 @@ function bindSheet(){
 
 window.Retro={panel:panel,act:act,syncGame:syncGame,syncAll:syncAll,autoAll:autoAll,pending:pendingIds,detect:detect,score:score,norm:norm,resolveIds:resolveIds,badgeUrl:badgeUrl,iconUrl:iconUrl,configured:configured,getLink:getLink,LABEL:LABEL};
 bindSheet();
+})();
+EOF_FILE
+cat > app/src/main/assets/js/gamehub.js <<'EOF_FILE'
+/* Game Hub: página de detalhes do jogo (estilo Hydra). Visual personalizável (fundo, logo e ícone),
+   sinopse, desenvolvedora, data de lançamento, trailers e imagens (IGDB) e atalho para as conquistas. */
+(function(){
+"use strict";
+var $=function(s){return document.querySelector(s)};
+function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
+function jparse(s){try{return JSON.parse(s)}catch(e){return null}}
+function ls(k){try{return localStorage.getItem(k)||""}catch(e){return""}}
+function toast(m){var t=$("#toast");if(!t)return;t.textContent=m;t.classList.add("on");clearTimeout(toast.h);toast.h=setTimeout(function(){t.classList.remove("on")},2800)}
+function enc(s){return encodeURIComponent(s)}
+function useDb(){return !!(window.DB&&DB.available)}
+function hasN(){return !!window.Native}
+function grad(h){h=+h||200;return"linear-gradient(160deg,hsl("+h+" 70% 48%),hsl("+((h+50)%360)+" 60% 14%))"}
+var DAY=86400000,HID=100000,sidN=HID,IMG="https://images.igdb.com/igdb/image/upload/t_";
+var ARROW='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>';
+var st={gid:null,tab:"about",meta:null,loading:false,vk:"hero",more:false};
+var onRes={},pickQ={hero:[],logo:[],icon:[]};
+var F="name,summary,storyline,first_release_date,rating,aggregated_rating,genres.name,platforms.name,involved_companies.developer,involved_companies.publisher,involved_companies.company.name,videos.video_id,videos.name,screenshots.image_id,artworks.image_id,cover.image_id,url";
+
+function games(){try{return JSON.parse(localStorage.getItem("bp_games")||"[]")}catch(e){return[]}}
+function findGame(id){return games().filter(function(g){return g.id===id})[0]}
+function cleanName(g){var n=String(g.name||"").replace(/^exemplo:\s*/i,"");if(!n&&g.rom&&g.rom.name)n=g.rom.name.replace(/\.[a-z0-9]+$/i,"");return n}
+function getMeta(gid){var r=useDb()?DB.q("SELECT data,fetched FROM game_meta WHERE game_id=?",[gid])[0]:null;return r?{d:jparse(r.data)||{},t:r.fetched||0}:null}
+function setMeta(gid,d){if(useDb())DB.x("INSERT OR REPLACE INTO game_meta(game_id,data,fetched) VALUES(?,?,?)",[gid,JSON.stringify(d),Date.now()])}
+
+/* ---- IGDB (Twitch) ---- */
+function twitch(){return{id:ls("bp_tid"),sec:ls("bp_tsec")}}
+function igdbReady(){var t=twitch();return !!(t.id&&t.sec)}
+function token(){
+  var t=twitch(),c=useDb()?DB.cacheGet("ig:tok",30*DAY):null;
+  if(c&&c.token&&c.id===t.id)return Promise.resolve(c);
+  if(!window.Net)return Promise.resolve({err:"Rede indisponível"});
+  return Net.req("POST","https://id.twitch.tv/oauth2/token?client_id="+enc(t.id)+"&client_secret="+enc(t.sec)+"&grant_type=client_credentials",{}).then(function(r){
+    if(r.err)return{err:r.err};
+    var j=jparse(r.body);
+    if(r.status===200&&j&&j.access_token){var v={token:j.access_token,id:t.id};if(useDb())DB.cacheSet("ig:tok",v);return v}
+    return{err:"Credenciais da Twitch inválidas (HTTP "+r.status+")"}})}
+function igdb(body){
+  if(!igdbReady())return Promise.resolve({err:"Configure a Twitch (Client ID e Secret) em Settings → APIs e credenciais.",cfg:true});
+  return token().then(function(t){
+    if(t.err)return t;
+    return Net.req("POST","https://api.igdb.com/v4/games",{"Client-ID":twitch().id,"Authorization":"Bearer "+t.token,"Accept":"application/json"},body).then(function(r){
+      if(r.err)return{err:r.err};
+      if(r.status===401){if(useDb())DB.x("DELETE FROM cache WHERE key='ig:tok'");return{err:"A Twitch recusou o token; tente de novo"}}
+      var j=jparse(r.body);
+      if(r.status!==200||!Array.isArray(j))return{err:"O IGDB respondeu HTTP "+r.status};
+      return{data:j}})})}
+function conv(x){
+  var devs=[],pubs=[];
+  (x.involved_companies||[]).forEach(function(c){var n=c.company&&c.company.name;if(!n)return;if(c.developer&&devs.indexOf(n)<0)devs.push(n);if(c.publisher&&pubs.indexOf(n)<0)pubs.push(n)});
+  return{id:x.id,name:x.name||"",summary:x.summary||"",story:x.storyline||"",release:x.first_release_date?x.first_release_date*1000:null,devs:devs,pubs:pubs,
+    genres:(x.genres||[]).map(function(g){return g.name}),plats:(x.platforms||[]).map(function(p){return p.name}),rating:Math.round(x.aggregated_rating||x.rating||0),
+    videos:(x.videos||[]).filter(function(v){return v.video_id}).map(function(v){return{id:v.video_id,name:v.name||"Vídeo"}}),
+    shots:(x.screenshots||[]).map(function(s){return s.image_id}),arts:(x.artworks||[]).map(function(s){return s.image_id}),cover:(x.cover&&x.cover.image_id)||"",url:x.url||""}}
+function platHint(g){var d=window.Retro&&g.emu&&g.emu.pkg?Retro.detect(g):null;return d&&d.keys.length?(Retro.LABEL[d.keys[0]]||""):""}
+function pickBest(list,g){
+  var q=cleanName(g),pl=platHint(g),N=window.Retro?Retro.norm:function(s){return String(s).toLowerCase()};
+  var sc=list.map(function(x){var s=window.Retro?Retro.score(q,x.name):0;if(pl&&(x.platforms||[]).some(function(p){return N(p.name).indexOf(N(pl))>-1}))s+=0.05;return{x:x,s:s}}).sort(function(a,b){return b.s-a.s});
+  return sc.length&&sc[0].s>=0.5?sc[0].x:null}
+function fetchInfo(g,force){
+  var cur=getMeta(g.id),d=cur?cur.d:{};
+  if(!force&&d.igdb&&Date.now()-cur.t<14*DAY)return Promise.resolve(d);
+  return igdb('search "'+cleanName(g).replace(/"/g," ")+'"; fields '+F+'; limit 8;').then(function(r){
+    if(r.err){d.err=r.err;d.cfg=!!r.cfg;return d}
+    delete d.err;delete d.cfg;
+    var best=pickBest(r.data,g);
+    if(best){d.igdb=conv(best);d.notfound=false}else{d.notfound=true}
+    setMeta(g.id,d);return d})}
+
+/* ---- visual automático (SteamGridDB): fundo, logo e ícone ---- */
+function sgFirst(kind,name){
+  return new Promise(function(res){
+    var sg=ls("bp_key");if(!sg||!hasN()||!Native.search){res(null);return}
+    var id=++sidN;onRes[id]=function(src,items){delete onRes[id];res(items&&items.length?items[0].u:null)};
+    Native.search(id,kind,name,sg,"","")})}
+function pickSave(kind,url){return new Promise(function(res){pickQ[kind].push(res);Native.pickImage(kind,url)})}
+function autoVisual(g,d){
+  d.visual=d.visual||{};d.tried=d.tried||{};
+  var kinds=["hero","logo","icon"].filter(function(k){return !d.visual[k]&&!d.tried[k]});
+  if(!kinds.length||!ls("bp_key")||!hasN()||!Native.pickImage)return Promise.resolve(false);
+  var i=0,changed=false,nm=(d.igdb&&d.igdb.name)||cleanName(g);
+  function next(){
+    if(i>=kinds.length)return Promise.resolve();
+    var k=kinds[i++];
+    return sgFirst(k,nm).then(function(u){d.tried[k]=1;if(!u)return;return pickSave(k,u).then(function(r){if(r&&r.url){d.visual[k]=r.url;changed=true}})}).then(next)}
+  return next().then(function(){setMeta(g.id,d);return changed})}
+
+/* ---- página ---- */
+function heroUrl(g,d){
+  var v=d&&d.visual&&d.visual.hero;if(v)return v;
+  var b=g.bgL||g.bg||g.bgP;if(b)return b;
+  var ig=d&&d.igdb;if(ig&&ig.arts.length)return IMG+"1080p/"+ig.arts[0]+".jpg";if(ig&&ig.shots.length)return IMG+"1080p/"+ig.shots[0]+".jpg";
+  return g.cover||""}
+function fdate(ms){return ms?new Date(ms).toLocaleDateString("pt-BR",{day:"2-digit",month:"long",year:"numeric"}):""}
+function tabsHtml(){var h='<div class="gtabs" id="htabs">';[["about","Sobre"],["media","Mídia"],["ach","Conquistas"]].forEach(function(t){h+='<button data-ht="'+t[0]+'"'+(st.tab===t[0]?' class="on"':"")+'>'+t[1]+'</button>'});return h+"</div>"}
+function bodyAbout(g,d){
+  var ig=d.igdb,h='<div class="hsec">';
+  if(st.loading&&!ig)return h+'<div class="aemp">Buscando as informações do jogo…</div></div>';
+  if(d.err)return h+'<div class="aemp">'+esc(d.err)+'</div>'+(d.cfg?'<div class="btrow" style="justify-content:center"><button class="bt sm" data-h="cfg">Abrir configurações</button></div>':'<div class="btrow" style="justify-content:center"><button class="bt sm" data-h="refresh">Tentar de novo</button></div>')+'</div>';
+  if(!ig)return h+'<div class="aemp">Não encontrei este jogo no IGDB com o nome “'+esc(cleanName(g))+'”.</div><div class="btrow" style="justify-content:center"><button class="bt sm" data-h="pickgame">Escolher o jogo manualmente</button></div></div>';
+  var f=[["Desenvolvedora",ig.devs.join(", ")],["Publicadora",ig.pubs.join(", ")],["Lançamento",fdate(ig.release)],["Gêneros",ig.genres.join(", ")],["Plataformas",ig.plats.join(", ")],["Avaliação",ig.rating?ig.rating+" / 100":""]].filter(function(x){return x[1]});
+  h+='<div class="cd hfacts" style="max-width:none">'+f.map(function(x){return'<div class="rw"><span>'+x[0]+'</span><b style="text-align:right;font-size:13px">'+esc(x[1])+'</b></div>'}).join("")+'</div>';
+  var syn=ig.summary||"",full=st.more&&ig.story?syn+"\n\n"+ig.story:syn;
+  h+='<h3 style="margin:14px 0 8px;font-size:15px">Sinopse</h3><div class="hsyn">'+esc(full||"O IGDB não tem sinopse para este jogo.")+'</div>';
+  if(ig.story&&!st.more)h+='<div class="btrow" style="margin-top:8px"><button class="bt ghost sm" data-h="more" style="margin:0">Ler a história completa</button></div>';
+  h+='<p class="mu" style="margin-top:12px">Fonte: IGDB (“'+esc(ig.name)+'”). A sinopse vem em inglês.</p><div class="btrow"><button class="bt ghost sm" data-h="pickgame" style="margin:0">Não é esse jogo?</button><button class="bt ghost sm" data-h="refresh" style="margin:0">Atualizar dados</button></div></div>';
+  return h}
+function bodyMedia(g,d){
+  var ig=d.igdb,h='<div class="hsec">';
+  if(!ig)return h+'<div class="aemp">'+(st.loading?"Buscando…":"Sem informações do jogo ainda. Veja a aba Sobre.")+'</div></div>';
+  h+='<h3 style="margin:0 0 8px;font-size:15px">Trailers e vídeos</h3>';
+  if(!ig.videos.length)h+='<div class="mu">O IGDB não tem vídeos para este jogo.</div>';
+  ig.videos.forEach(function(v){h+='<button class="hvid" data-yt="'+esc(v.id)+'"><span class="vt"><img src="https://img.youtube.com/vi/'+esc(v.id)+'/hqdefault.jpg" alt="" loading="lazy"></span><span><b style="font-size:13px">'+esc(v.name)+'</b><small style="display:block;color:var(--mu);font-size:11px;margin-top:2px">Abre no YouTube</small></span></button>'});
+  var imgs=ig.shots.map(function(i){return{t:IMG+"screenshot_med/"+i+".jpg",u:IMG+"1080p/"+i+".jpg"}}).concat(ig.arts.map(function(i){return{t:IMG+"screenshot_med/"+i+".jpg",u:IMG+"1080p/"+i+".jpg"}}));
+  h+='<h3 style="margin:16px 0 8px;font-size:15px">Imagens</h3>';
+  if(!imgs.length)h+='<div class="mu">O IGDB não tem imagens para este jogo.</div>';
+  else h+='<div class="hshots">'+imgs.map(function(x){return'<img src="'+esc(x.t)+'" data-full="'+esc(x.u)+'" alt="" loading="lazy">'}).join("")+'</div>';
+  return h+'</div>'}
+function bodyAch(g,d){
+  var s=window.Ach&&Ach.statsFor?Ach.statsFor(g.id):null,h='<div class="hsec">';
+  h+='<div class="gstats" style="max-width:none"><div class="gst"><b>'+(s?s.total:0)+'</b><span>Total</span></div><div class="gst"><b>'+(s?s.unl:0)+'</b><span>Desbloqueadas</span></div><div class="gst"><b>'+(s?s.pct:0)+'%</b><span>Concluído</span></div></div>';
+  h+='<div class="btrow"><button class="bt sm" data-h="ach" style="margin:0">Abrir a lista de conquistas</button></div>';
+  h+='<p class="mu" style="margin-top:12px">As conquistas vêm do RetroAchievements (jogos de emulador), do Xbox (via OpenXBL) e das que você cria. PlayStation: sem API oficial; veja Settings → Contas e integrações.</p></div>';
+  return h}
+function paint(){
+  var g=findGame(st.gid);if(!g){close(true);return}
+  var d=st.meta||{},ig=d.igdb,vis=d.visual||{},hero=heroUrl(g,d);
+  var icon=vis.icon||(ig&&ig.cover?IMG+"cover_small/"+ig.cover+".jpg":g.cover||"");
+  var sub=[ig&&ig.devs.length?ig.devs[0]:"",ig&&ig.release?new Date(ig.release).getFullYear():""].filter(Boolean).join(" · ");
+  var h='<div class="hhero'+(hero&&hero===g.cover?" cv":"")+'" style="'+(hero?"background-image:url('"+esc(hero)+"')":"background:"+grad(g.hue))+'"><div class="hshade"></div>'+
+    '<button class="mbtn hback" id="hbk" aria-label="Voltar">'+ARROW+'</button>'+
+    '<div class="hbar">'+(icon?'<img class="hico" src="'+esc(icon)+'" alt="">':"")+'<div class="hid">'+(vis.logo?'<img class="hlogo" src="'+esc(vis.logo)+'" alt="'+esc(g.name)+'">':'<h2>'+esc(g.name)+'</h2>')+(sub?'<small>'+esc(sub)+'</small>':"")+'</div></div></div>'+
+    '<div class="hact"><button class="bt" data-h="play">Jogar</button><button class="bt ghost" data-h="ach">Conquistas</button><button class="bt ghost" data-h="vis">Editar visual</button></div>'+tabsHtml()+
+    (st.tab==="media"?bodyMedia(g,d):st.tab==="ach"?bodyAch(g,d):bodyAbout(g,d));
+  var b=$("#hubbody"),sc=b.scrollTop;b.innerHTML=h;b.scrollTop=sc}
+
+function open(gid){
+  var g=findGame(gid);if(!g)return;
+  st.gid=gid;st.tab="about";st.more=false;var c=getMeta(gid);st.meta=c?c.d:{};st.loading=true;
+  paint();var p=$("#pg-hub");p.classList.add("show");p.setAttribute("aria-hidden","false");
+  var stale=!c||!c.d.igdb||Date.now()-c.t>14*DAY;
+  (stale?fetchInfo(g,false):Promise.resolve(st.meta)).then(function(d){
+    if(st.gid!==gid)return;st.meta=d;paint();
+    return autoVisual(g,d).then(function(ch){if(st.gid===gid){st.meta=getMeta(gid)?getMeta(gid).d:d;st.loading=false;paint()}})
+  }).then(function(){st.loading=false}).catch(function(){st.loading=false;if(st.gid===gid)paint()})}
+function close(silent){
+  var p=$("#pg-hub");if(!p||!p.classList.contains("show"))return false;
+  p.classList.remove("show");p.setAttribute("aria-hidden","true");st.gid=null;return true}
+function back(){var v=$("#hview");if(v&&v.classList.contains("open")){v.classList.remove("open");return true}return close()}
+
+/* ---- editor de visual ---- */
+function setVk(k){
+  st.vk=k;[].forEach.call(document.querySelectorAll("#vsheet [data-vk]"),function(b){b.classList.toggle("on",b.dataset.vk===k)});
+  $("#vg").className="grid"+(k==="hero"?" hw":k==="logo"?" hl":k==="icon"?" hq":"")}
+function openVis(){
+  var g=findGame(st.gid);if(!g)return;
+  $("#vq").value=(st.meta&&st.meta.igdb&&st.meta.igdb.name)||cleanName(g);
+  setVk(st.vk==="game"?"hero":st.vk||"hero");$("#vsheet").classList.add("open");vsearch()}
+function vst(t){$("#vst").textContent=t}
+function vsearch(){
+  var k=st.vk,q=$("#vq").value.trim(),box=$("#vg");box.innerHTML="";
+  if(!q){vst("Digite o nome do jogo.");return}
+  if(k==="game")return gameSearch(q);
+  var sg=ls("bp_key"),tw=twitch(),useI=k==="hero"&&igdbReady();
+  if(!sg&&!useI){vst("Configure a chave da SteamGridDB em Settings → APIs e credenciais para buscar "+(k==="hero"?"fundos":k==="logo"?"logos":"ícones")+".");return}
+  if(!hasN()||!Native.search){vst("Disponível só no app Android.");return}
+  var id=++sidN,pend=(sg?1:0)+(useI?1:0),tot=0,errs=[];
+  vst("Buscando…");
+  onRes[id]=function(src,items,err){
+    pend--;tot+=items.length;if(err)errs.push(src+": "+err);
+    items.forEach(function(it){
+      var d=document.createElement("div");d.className="gi";var im=document.createElement("img");im.alt="";im.loading="lazy";im.src=it.t;
+      var b=document.createElement("span");b.textContent=src==="SteamGridDB"?"Steam":"Twitch";d.appendChild(im);d.appendChild(b);
+      d.onclick=function(){choose(k,it.u,d)};box.appendChild(d)});
+    vst(pend>0?"Buscando… "+tot:(tot?tot+" opções. Toque para escolher.":"Nada encontrado"+(errs.length?" ("+errs.join("; ")+")":".")))};
+  Native.search(id,k,q,sg,useI?tw.id:"",useI?tw.sec:"")}
+function choose(k,url,el){
+  if(el)el.classList.add("busy");vst("Baixando imagem…");
+  pickSave(k,url).then(function(r){
+    if(el)el.classList.remove("busy");
+    if(!r||!r.url){vst("Falhou: "+((r&&r.err)||"imagem inválida"));return}
+    var d=st.meta||{};d.visual=d.visual||{};d.visual[k]=r.url;st.meta=d;setMeta(st.gid,d);paint();vst("Pronto. Você pode escolher outra ou fechar.")})}
+function gameSearch(q){
+  vst("Buscando no IGDB…");
+  igdb('search "'+q.replace(/"/g," ")+'"; fields name,first_release_date,platforms.name,cover.image_id; limit 12;').then(function(r){
+    var box=$("#vg");box.className="grid";box.innerHTML="";
+    if(r.err){vst(r.err);return}
+    if(!r.data.length){vst("Nada encontrado.");return}
+    vst("Toque no jogo certo.");
+    r.data.forEach(function(x){
+      var d=document.createElement("div");d.className="ap";d.style.gridColumn="1/-1";
+      if(x.cover&&x.cover.image_id){var im=document.createElement("img");im.alt="";im.src=IMG+"cover_small/"+x.cover.image_id+".jpg";d.appendChild(im)}
+      var s=document.createElement("span");s.innerHTML=esc(x.name)+'<small style="display:block;color:#8b9bb0;font-size:11px">'+esc([x.first_release_date?new Date(x.first_release_date*1000).getFullYear():"",(x.platforms||[]).slice(0,3).map(function(p){return p.name}).join(", ")].filter(Boolean).join(" · "))+'</small>';d.appendChild(s);
+      d.onclick=function(){useGame(x.id)};box.appendChild(d)})})}
+function useGame(id){
+  vst("Carregando o jogo escolhido…");
+  igdb("where id = "+Number(id)+"; fields "+F+"; limit 1;").then(function(r){
+    if(r.err||!r.data.length){vst(r.err||"Não encontrado");return}
+    var d=st.meta||{};d.igdb=conv(r.data[0]);d.notfound=false;delete d.err;st.meta=d;setMeta(st.gid,d);
+    $("#vsheet").classList.remove("open");paint();toast("Jogo atualizado")})}
+
+/* ---- eventos ---- */
+function bind(){
+  var pg=$("#pg-hub");
+  pg.addEventListener("click",function(e){
+    var t=e.target;
+    if(t.closest("#hbk")){close();return}
+    var tb=t.closest("[data-ht]");if(tb){st.tab=tb.dataset.ht;paint();return}
+    var yt=t.closest("[data-yt]");if(yt){var u="https://www.youtube.com/watch?v="+yt.dataset.yt;if(!(hasN()&&Native.openUrl&&Native.openUrl(u)))toast("Não foi possível abrir o YouTube");return}
+    var im=t.closest("[data-full]");if(im){var v=$("#hview");v.querySelector("img").src=im.dataset.full;v.classList.add("open");return}
+    var b=t.closest("[data-h]");if(!b)return;
+    var a=b.dataset.h,g=findGame(st.gid);
+    if(a==="play"){if(window.bpLaunch)bpLaunch(st.gid)}
+    else if(a==="ach"){var it=document.querySelector('#side .it[data-p=achievements]');if(it)it.click();if(window.Ach&&Ach.openGame)Ach.openGame(g.id)}
+    else if(a==="vis")openVis();
+    else if(a==="more"){st.more=true;paint()}
+    else if(a==="refresh"){st.loading=true;paint();fetchInfo(g,true).then(function(d){st.meta=d;st.loading=false;paint()})}
+    else if(a==="pickgame"){st.vk="game";openVis();setVk("game");vsearch()}
+    else if(a==="cfg"){var s=document.querySelector('#side .it[data-p=settings]');if(s)s.click()}});
+  $("#hview").addEventListener("click",function(){this.classList.remove("open")});
+  $("#vx").onclick=function(){$("#vsheet").classList.remove("open")};
+  $("#vgo").onclick=vsearch;
+  $("#vq").onkeydown=function(e){if(e.key==="Enter")vsearch()};
+  [].forEach.call(document.querySelectorAll("#vsheet [data-vk]"),function(b){b.onclick=function(){setVk(b.dataset.vk);vsearch()}});
+  $("#vclr").onclick=function(){
+    var k=st.vk;if(k==="game"){vst("Escolha um jogo na lista.");return}
+    var d=st.meta||{};d.visual=d.visual||{};delete d.visual[k];d.tried=d.tried||{};d.tried[k]=1;st.meta=d;setMeta(st.gid,d);paint();vst("Removido.")};
+  var dt=$("#dt");if(dt)dt.addEventListener("click",function(){var id=window.bpSel&&bpSel();if(id)open(id);else toast("Selecione um jogo")})}
+
+/* resultados e downloads do lado nativo (sem atrapalhar o fluxo da Home) */
+var prevR=window.onResults,prevP=window.onPicked;
+window.onResults=function(id,k,src,items,err){
+  if(id>=HID){var f=onRes[id];if(f)f(src,items||[],err);return}
+  if(prevR)return prevR.apply(this,arguments)};
+window.onPicked=function(k,url,err){
+  if(pickQ[k]){var f=pickQ[k].shift();if(f)f({url:url,err:err});return}
+  if(prevP)return prevP.apply(this,arguments)};
+
+window.Hub={open:open,close:close,back:back,fetchInfo:fetchInfo};
+bind();
+})();
+EOF_FILE
+cat > app/src/main/assets/js/xbox.js <<'EOF_FILE'
+/* Xbox (experimental): conquistas via OpenXBL (serviço de terceiros). O usuário entra no xbl.io com a conta Microsoft
+   (na página da Microsoft) e cria uma chave de API; o app só guarda essa chave, nunca a senha. */
+(function(){
+"use strict";
+var $=function(s){return document.querySelector(s)};
+function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
+function jparse(s){try{return JSON.parse(s)}catch(e){return null}}
+function ls(k){try{return localStorage.getItem(k)||""}catch(e){return""}}
+function toast(m){var t=$("#toast");if(!t)return;t.textContent=m;t.classList.add("on");clearTimeout(toast.h);toast.h=setTimeout(function(){t.classList.remove("on")},3000)}
+var BASE="https://api.xbl.io/api/v2",DAY=86400000;
+function hasDb(){return !!(window.DB&&DB.available)}
+function key(){return ls("bp_xblkey")}
+function configured(){return !!key()}
+function call(path){
+  if(!key())return Promise.resolve({err:"Configure a chave do OpenXBL em Settings → APIs e credenciais"});
+  if(!window.Net)return Promise.resolve({err:"Rede indisponível"});
+  return Net.req("GET",BASE+path,{"X-Authorization":key(),"Accept":"application/json"}).then(function(r){
+    if(r.err)return{err:r.err};
+    if(r.status===401||r.status===403)return{err:"Chave do OpenXBL inválida (HTTP "+r.status+")"};
+    if(r.status===429)return{err:"Limite de pedidos do OpenXBL atingido; tente mais tarde"};
+    var j=jparse(r.body);
+    if(r.status!==200||j==null)return{err:"O OpenXBL respondeu HTTP "+r.status+(r.body?": "+String(r.body).replace(/\s+/g," ").slice(0,100):"")};
+    return{data:j}})}
+/* leitura tolerante: o formato exato da resposta vem do serviço de terceiros */
+function walk(o,fn,d){d=d||0;if(d>6||o==null)return;if(fn(o))return o;if(typeof o==="object"){var ks=Object.keys(o);for(var i=0;i<ks.length;i++){var r=walk(o[ks[i]],fn,d+1);if(r!==undefined)return r}}}
+function findArr(o,prop){var r=walk(o,function(x){return Array.isArray(x)&&x.length&&x[0]&&typeof x[0]==="object"&&x[0][prop]!==undefined});return r}
+function findXuid(o){var v;walk(o,function(x){if(x&&typeof x==="object"&&!Array.isArray(x)){var k=Object.keys(x);for(var i=0;i<k.length;i++){if(/^xuid$/i.test(k[i])&&/^\d{12,20}$/.test(String(x[k[i]]))){v=String(x[k[i]]);return true}}if(/^\d{15,17}$/.test(String(x.id||""))&&(x.settings||x.hostId||x.isSponsoredUser!==undefined)){v=String(x.id);return true}}return false});return v}
+function findTag(o){var v;walk(o,function(x){if(x&&x.id==="Gamertag"&&x.value){v=x.value;return true}if(x&&typeof x==="object"&&typeof x.gamertag==="string"){v=x.gamertag;return true}return false});return v}
+function getXuid(){
+  var c=hasDb()?DB.kvGet("xbox:xuid"):"";if(c)return Promise.resolve({xuid:c});
+  return call("/account").then(function(r){
+    if(r.err)return r;
+    var x=findXuid(r.data);if(!x)return{err:"Não consegui ler o XUID da sua conta no OpenXBL"};
+    if(hasDb()){DB.kvSet("xbox:xuid",x);DB.kvSet("xbox:tag",findTag(r.data)||"")}
+    return{xuid:x}})}
+function titles(xuid){
+  var c=hasDb()?DB.cacheGet("xbox:titles",DAY):null;if(c)return Promise.resolve(c);
+  return call("/player/titleHistory/"+xuid).then(function(r){
+    if(r.err)return{err:r.err};
+    var arr=findArr(r.data,"titleId")||[];
+    var l=arr.map(function(t){return{id:String(t.titleId),name:String(t.name||""),img:String(t.displayImage||"")}}).filter(function(t){return t.id&&t.name});
+    if(hasDb())DB.cacheSet("xbox:titles",l);
+    return l})}
+function ts(s){if(!s)return null;var t=Date.parse(s);return(isNaN(t)||t<9.46e11)?null:t}
+function link(gid,t){
+  return DB.x("INSERT OR REPLACE INTO links(game_id,source,ext_game_id,title,console_id,console_name,image,num_ach,linked_at,meta) VALUES(?,?,?,?,?,?,?,?,?,?)",[gid,"xbox",t.id,t.name,0,"Xbox",t.img||"",0,Date.now(),"{}"])}
+function getLink(gid){return hasDb()?DB.q("SELECT * FROM links WHERE game_id=? AND source='xbox'",[gid])[0]||null:null}
+function log(gid,ok,m){if(hasDb())DB.x("INSERT INTO sync_runs(source,game_id,at,ok,message) VALUES(?,?,?,?,?)",["xbox",gid,Date.now(),ok?1:0,m||""])}
+function refresh(){if(window.Ach&&Ach.refresh)Ach.refresh()}
+function syncGame(gid){
+  var lk=getLink(gid);if(!lk)return Promise.resolve({ok:false,msg:"Jogo ainda não vinculado ao Xbox"});
+  return getXuid().then(function(x){
+    if(x.err){log(gid,false,x.err);return{ok:false,msg:x.err}}
+    return call("/achievements/player/"+x.xuid+"/title/"+lk.ext_game_id).then(function(r){
+      if(r.err){log(gid,false,r.err);return{ok:false,msg:r.err}}
+      var arr=findArr(r.data,"progressState")||findArr(r.data,"name")||[];
+      if(!arr.length){var m="O OpenXBL não devolveu conquistas para este jogo";log(gid,false,m);return{ok:false,msg:m}}
+      var prev={};DB.q("SELECT ext_id,unlocked FROM achievements WHERE game_id=? AND source='xbox'",[gid]).forEach(function(p){prev[p.ext_id]=p.unlocked});
+      var L=[],got=0,ids=[];
+      arr.forEach(function(a,i){
+        var id=String(a.id!==undefined?a.id:a.name),has=a.progressState==="Achieved"||!!ts(a.progression&&a.progression.timeUnlocked)&&a.progressState!=="NotStarted",at=has?ts(a.progression&&a.progression.timeUnlocked)||Date.now():null,
+          assets=a.mediaAssets||[],icon=((assets.filter(function(m){return m.type==="Icon"})[0]||assets[0]||{}).url)||"",
+          gs=0;(a.rewards||[]).forEach(function(w){if(!w.type||/gamerscore/i.test(w.type))gs=Number(w.value)||gs});
+        var desc=has?(a.description||a.lockedDescription||""):(a.lockedDescription||a.description||""),
+          extra=JSON.stringify({pr:a.rarity&&a.rarity.currentPercentage!==undefined?Number(a.rarity.currentPercentage):null});
+        ids.push(id);if(has)got++;
+        L.push(["INSERT OR IGNORE INTO achievements(game_id,source,ext_id,title,description,points,secret,badge,order_idx,unlocked,unlocked_at,hardcore,extra) VALUES(?,?,?,?,?,?,?,?,?,?,?,0,?)",[gid,"xbox",id,String(a.name||""),desc,gs,a.isSecret?1:0,icon,i,has?1:0,at,extra]]);
+        L.push(["UPDATE achievements SET title=?,description=?,points=?,secret=?,badge=?,order_idx=?,unlocked=?,unlocked_at=?,extra=? WHERE game_id=? AND source='xbox' AND ext_id=?",[String(a.name||""),desc,gs,a.isSecret?1:0,icon,i,has?1:0,at,extra,gid,id]]);
+        if(has&&!prev[id])L.push(["INSERT INTO history(game_id,source,ext_id,title,at,kind) VALUES(?,?,?,?,?,?)",[gid,"xbox",id,String(a.name||""),at,"unlock"]])});
+      if(ids.length&&ids.length<900)L.push(["DELETE FROM achievements WHERE game_id=? AND source='xbox' AND ext_id NOT IN ("+ids.map(function(){return"?"}).join(",")+")",[gid].concat(ids)]);
+      L.push(["UPDATE links SET num_ach=?,meta=? WHERE game_id=? AND source='xbox'",[arr.length,JSON.stringify({sync:Date.now()}),gid]]);
+      L.push(["INSERT INTO sync_runs(source,game_id,at,ok,message) VALUES(?,?,?,?,?)",["xbox",gid,Date.now(),1,got+" de "+arr.length]]);
+      var ok=DB.batch(L);refresh();
+      return ok?{ok:true,msg:got+" de "+arr.length+" conquistas",got:got,total:arr.length}:{ok:false,msg:"Falha ao gravar no banco"}})})}
+function attempt(g){var v=hasDb()?DB.kvGet("xbauto:"+g.id):null;return v?jparse(v):null}
+function setAttempt(g,r){if(hasDb())DB.kvSet("xbauto:"+g.id,JSON.stringify({t:Date.now(),r:r,n:g.name}))}
+var running=false;
+function autoAll(o){
+  o=o||{};var say=o.onMsg||function(){},force=!!o.force;
+  if(running||!configured()||!hasDb())return Promise.resolve({skip:true});
+  if(!force&&Date.now()-Number(DB.kvGet("xbox:last")||0)<6*3600*1000)return Promise.resolve({skip:true});
+  var games=[];try{games=JSON.parse(localStorage.getItem("bp_games")||"[]")}catch(e){}
+  running=true;var S={linked:0,synced:0,errs:0,first:""};
+  function fail(m){S.errs++;if(!S.first)S.first=m}
+  function end(){var t=S.linked+" vinculado(s) · "+S.synced+" sincronizado(s)"+(S.errs?" · erro: "+S.first:"");DB.kvSet("xbox:summary",t);DB.kvSet("xbox:last",String(S.errs?Date.now()-5*3600*1000:Date.now()));running=false;say("Xbox: "+t);refresh();return S}
+  say("Xbox: lendo seus jogos…");
+  return getXuid().then(function(x){
+    if(x.err){fail(x.err);return end()}
+    return titles(x.xuid).then(function(tl){
+      if(tl.err){fail(tl.err);return end()}
+      var i=0;
+      function next(){
+        if(i>=games.length)return Promise.resolve();
+        var g=games[i++],lk=getLink(g.id);
+        if(lk){var m=jparse(lk.meta)||{};return(force||!m.sync||Date.now()-m.sync>6*3600*1000?syncGame(g.id).then(function(r){if(r.ok)S.synced++;else fail(r.msg)}):Promise.resolve()).then(next)}
+        var at=attempt(g);if(!force&&at&&at.n===g.name&&Date.now()-at.t<7*DAY)return next();
+        var q=String(g.name||"").replace(/^exemplo:\s*/i,""),best=null,second=null;
+        tl.forEach(function(t){var s=window.Retro?Retro.score(q,t.name):0;if(!best||s>best.s){second=best;best={t:t,s:s}}else if(!second||s>second.s)second=best&&s<best.s?{t:t,s:s}:second});
+        if(best&&(best.s===1||(best.s>=0.85&&(!second||best.s-second.s>=0.15)))){link(g.id,best.t);setAttempt(g,"linked");S.linked++;return syncGame(g.id).then(function(r){if(r.ok)S.synced++;else fail(r.msg)}).then(next)}
+        setAttempt(g,"none");return next()}
+      return next().then(end)})}).catch(function(e){fail(String(e&&e.message||e));return end()})}
+
+function panel(g){
+  if(!hasDb())return"";
+  if(!configured())return'<div class="rapanel"><b>Xbox (OpenXBL)</b><p class="mu">Configure a chave do OpenXBL em Settings para puxar conquistas de jogos Xbox.</p></div>';
+  var lk=getLink(g.id);
+  if(!lk)return'<div class="rapanel"><b>Xbox (OpenXBL)</b><p class="mu">Este jogo não foi encontrado no seu histórico do Xbox. Só entram jogos que você já jogou no Xbox, com o mesmo nome.</p></div>';
+  var m=jparse(lk.meta)||{},r=DB.q("SELECT ok,message,at FROM sync_runs WHERE game_id=? AND source='xbox' ORDER BY id DESC LIMIT 1",[g.id])[0];
+  return'<div class="rapanel"><b>Xbox: '+esc(lk.title)+'</b><p class="mu">Vinculado ao seu histórico do Xbox'+(m.sync?" · última sincronização "+new Date(m.sync).toLocaleString("pt-BR"):"")+'.</p><div class="btrow"><button class="bt sm" data-xb="sync" style="margin:0">Sincronizar Xbox</button><button class="bt ghost sm dg" data-xb="unlink" style="margin:0">Desvincular</button></div><div class="st-msg" id="xb_msg">'+(r?"Última tentativa: "+(r.ok?"ok":"falhou")+" · "+esc(r.message||"")+" · "+new Date(r.at).toLocaleString("pt-BR"):"")+'</div></div>'}
+function act(a,gid){
+  if(a==="sync"){var e=$("#xb_msg");if(e)e.textContent="Sincronizando…";syncGame(gid).then(function(r){toast(r.ok?"Xbox: "+r.msg:"Falhou: "+r.msg);if(!r.ok){var e2=$("#xb_msg");if(e2)e2.textContent=r.msg}})}
+  else if(a==="unlink"){if(confirm("Desvincular este jogo do Xbox?")){DB.batch([["DELETE FROM links WHERE game_id=? AND source='xbox'",[gid]],["DELETE FROM achievements WHERE game_id=? AND source='xbox'",[gid]],["DELETE FROM history WHERE game_id=? AND source='xbox'",[gid]]]);refresh()}}}
+window.Xbox={configured:configured,autoAll:autoAll,syncGame:syncGame,panel:panel,act:act,call:call,getXuid:getXuid};
 })();
 EOF_FILE
 cat > app/src/main/res/values/colors.xml <<'EOF_FILE'
