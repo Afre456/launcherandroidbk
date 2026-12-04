@@ -25,8 +25,8 @@ android {
         applicationId = "app.vortex.launcher"
         minSdk = 24
         targetSdk = 34
-        versionCode = 15
-        versionName = "alpha0.0.15"
+        versionCode = 16
+        versionName = "alpha0.0.16"
     }
     signingConfigs {
         create("vortex") {
@@ -298,6 +298,25 @@ class MainActivity : Activity() {
         return null
     }
 
+    fun scanFiles(tree: Uri, docId: String, depth: Int, out: JSONArray) {
+        val kids = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId)
+        val cols = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE, DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+        contentResolver.query(kids, cols, null, null, null)?.use { c ->
+            while (c.moveToNext()) {
+                val id = c.getString(0)
+                val nm = c.getString(1) ?: ""
+                if (c.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR) {
+                    if (depth < 3) scanFiles(tree, id, depth + 1, out)
+                } else {
+                    val low = nm.lowercase()
+                    if ((low.endsWith(".json") || low.endsWith(".jsonl")) && !c.isNull(3) && c.getLong(3) <= 2L * 1024 * 1024 && out.length() < 300) {
+                        out.put(JSONObject().put("name", nm).put("uri", DocumentsContract.buildDocumentUriUsingTree(tree, id).toString()).put("size", c.getLong(3)).put("mtime", if (c.isNull(4)) 0L else c.getLong(4)))
+                    }
+                }
+            }
+        }
+    }
+
     fun walk(tree: Uri, docId: String, depth: Int, out: JSONArray) {
         val kids = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId)
         val cols = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE)
@@ -480,7 +499,7 @@ class MainActivity : Activity() {
                     if (!url.startsWith("https://")) throw Exception("somente https")
                     val c = URL(url).openConnection() as HttpURLConnection
                     c.requestMethod = method
-                    c.setRequestProperty("User-Agent", "VORTEX/alpha0.0.15 (Android)")
+                    c.setRequestProperty("User-Agent", "VORTEX/alpha0.0.16 (Android)")
                     c.connectTimeout = 15000
                     c.readTimeout = 25000
                     val h = JSONObject(if (headers.isEmpty()) "{}" else headers)
@@ -540,6 +559,25 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun dirName(tag: String): String {
             return this@MainActivity.dirName(tag)
+        }
+
+        @JavascriptInterface
+        fun scanDir(tag: String): String {
+            val t = prefs.getString("dir_" + tag, null) ?: return "[]"
+            val tree = Uri.parse(t)
+            val out = JSONArray()
+            try { scanFiles(tree, DocumentsContract.getTreeDocumentId(tree), 0, out) } catch (e: Exception) {}
+            return out.toString()
+        }
+
+        @JavascriptInterface
+        fun readUri(u: String): String {
+            return try {
+                val b = contentResolver.openInputStream(Uri.parse(u))?.use { it.readBytes() } ?: ByteArray(0)
+                if (b.size > 2 * 1024 * 1024) "" else String(b, Charsets.UTF_8)
+            } catch (e: Exception) {
+                ""
+            }
         }
 
         @JavascriptInterface
@@ -1260,6 +1298,7 @@ render();
 <script src="js/retro.js"></script>
 <script src="js/gamehub.js"></script>
 <script src="js/xbox.js"></script>
+<script src="js/localreader.js"></script>
 <script src="js/nav.js"></script>
 </body>
 </html>
@@ -1501,7 +1540,7 @@ var side=$("#side"),scrim=$("#scrim"),edge=$("#edge");
 var rmo=false;try{rmo=matchMedia("(prefers-reduced-motion: reduce)").matches}catch(e){}
 try{window.bpFx=localStorage.getItem("bp_fx")!=="0"}catch(e){window.bpFx=true}
 window.bpPage="home";
-try{window.bpVer=(window.Native&&Native.version())||"alpha0.0.15"}catch(e){window.bpVer="alpha0.0.15"}
+try{window.bpVer=(window.Native&&Native.version())||"alpha0.0.16"}catch(e){window.bpVer="alpha0.0.16"}
 var vEl=$("#ver");if(vEl)vEl.textContent=window.bpVer;
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
 
@@ -1743,7 +1782,7 @@ function barHtml(){
   Object.keys(plats).sort().forEach(function(p){h+='<option value="'+esc(p)+'"'+(st.plat===p?" selected":"")+'>'+esc(p)+'</option>'});
   h+='</select><select id="aso">';
   SORTS.forEach(function(s){h+='<option value="'+s[0]+'"'+(st.sort===s[0]?" selected":"")+'>'+s[1]+'</option>'});
-  return h+'</select></div><div class="rast" id="arastatus"></div></div><div id="acontent"></div>'}
+  return h+'</select></div><div class="rast" id="arastatus"></div><div class="rast" id="alstatus"></div></div><div id="acontent"></div>'}
 function updChips(){
   var c=counts();
   [].forEach.call(document.querySelectorAll("#achips button"),function(b){var s=b.querySelector("small");if(s)s.textContent=c[b.dataset.v]})}
@@ -1763,7 +1802,7 @@ function paintGrid(c){
        '<div class="ainfo"><b>'+esc(g.name)+'</b><span>'+(s.total?s.pct+"% concluído":"Sem conquistas")+'</span><span>'+s.unl+" / "+s.total+' conquistas</span><i><u style="width:'+s.pct+'%"></u></i></div></button>'});
   c.innerHTML=h+"</div>"}
 function badge(a,size){
-  if(a.src==="xbox"&&a.badge)return'<img class="bdg" src="'+esc(a.badge)+'" alt="" loading="lazy" decoding="async">';
+  if((a.src==="xbox"||a.src==="local")&&a.badge)return'<img class="bdg" src="'+esc(a.badge)+'" alt="" loading="lazy" decoding="async">';
   if(a.src==="retro"&&a.badge&&window.Retro)return'<img class="bdg" src="'+esc(Retro.badgeUrl(a.badge,a.unlocked))+'" alt="" loading="lazy" decoding="async">';
   return a.unlocked?ICO_TROPHY:ICO_LOCK}
 function paintList(c){
@@ -1773,7 +1812,7 @@ function paintList(c){
     c.innerHTML=empty(any?"Nenhuma conquista encontrada com esses filtros.":"Nenhuma conquista ainda. Abra um jogo, crie conquistas personalizadas ou vincule um jogo de emulador ao RetroAchievements.");return}
   var h='<div class="alist">';
   l.forEach(function(x){var a=x.a;
-    h+='<button class="arow" data-g="'+esc(x.g.id)+'"><span class="at'+((a.src==="retro"||a.src==="xbox")?" bd":"")+'">'+((a.src==="retro"||a.src==="xbox")&&a.badge?badge(a):cover(x.g))+'</span><span class="ab"><b>'+esc(a.name)+'</b><em>'+esc(visible(a)?(a.desc||"Sem descrição"):"Conquista secreta")+'</em><small>'+esc(x.g.name)+' · '+srcName(a)+(a.unlocked&&a.ts?" · "+fmt(a.ts):"")+'</small></span><span class="as'+(a.unlocked?" ok":"")+'">'+(a.unlocked?"Desbloqueada":"Bloqueada")+'</span></button>'});
+    h+='<button class="arow" data-g="'+esc(x.g.id)+'"><span class="at'+((a.src==="retro"||a.src==="xbox"||a.src==="local")?" bd":"")+'">'+((a.src==="retro"||a.src==="xbox"||a.src==="local")&&a.badge?badge(a):cover(x.g))+'</span><span class="ab"><b>'+esc(a.name)+'</b><em>'+esc(visible(a)?(a.desc||"Sem descrição"):"Conquista secreta")+'</em><small>'+esc(x.g.name)+' · '+srcName(a)+(a.unlocked&&a.ts?" · "+fmt(a.ts):"")+'</small></span><span class="as'+(a.unlocked?" ok":"")+'">'+(a.unlocked?"Desbloqueada":"Bloqueada")+'</span></button>'});
   c.innerHTML=h+"</div>"}
 function paint(){
   var c=$("#acontent");if(!c)return;
@@ -1789,6 +1828,7 @@ function render(){
   $("#aq").oninput=function(){var v=this.value;clearTimeout(qt);qt=setTimeout(function(){st.q=v.trim();paint()},120)};
   $("#apl").onchange=function(){st.plat=this.value;saveUi();paint()};
   $("#aso").onchange=function(){st.sort=this.value;saveUi();paint()};
+  $("#alstatus").addEventListener("click",function(e){if(e.target.closest("[data-lst]"))localRun(true)});
   $("#arastatus").addEventListener("click",function(e){
     var b=e.target.closest("[data-rast]");if(!b)return;
     if(b.dataset.rast==="now")autoRun(true);
@@ -1801,7 +1841,7 @@ function render(){
       else{st.sel=id;[].forEach.call(document.querySelectorAll(".acard"),function(x){x.classList.toggle("sel",x===c)})}
       return}
     var r=e.target.closest(".arow");if(r)openGame(r.dataset.g)});
-  paint();showRa();autoRun(false);xbRun(false)}
+  paint();showRa();autoRun(false);xbRun(false);showLocal();localRun(false)}
 function refresh(){loadDb();updChips();paint();if(st.game)paintGame()}
 
 /* ---- RetroAchievements: estado e automação ---- */
@@ -1814,6 +1854,14 @@ function showRa(){
   var sum=DB.kvGet("ra:summary"),last=Number(DB.kvGet("ra:last")||0),pend=Retro.pending().length;
   e.innerHTML='<span>RetroAchievements: '+esc(sum||"ainda não sincronizado")+(last?" · "+fmt(last):"")+'</span>'+
     '<button class="bt ghost sm" data-rast="now" style="margin:0">Atualizar agora</button>'+(pend?'<button class="bt sm" data-rast="pend" style="margin:0">Revisar '+pend+' pendente(s)</button>':"")}
+function showLocal(){
+  var e=$("#alstatus");if(!e)return;
+  if(!window.Local||!Local.folder()){e.innerHTML="";return}
+  var s=Local.summary();
+  e.innerHTML='<span>Leitor local: '+esc(s.text||"ainda não lido")+(s.last?" · "+fmt(s.last):"")+'</span><button class="bt ghost sm" data-lst="now" style="margin:0">Ler agora</button>'}
+function localRun(force){
+  if(!window.Local||(!force&&!Local.auto()))return;
+  Local.scan({force:force,onMsg:function(m){var e=$("#alstatus");if(e)e.innerHTML="<span>"+esc(m)+"</span>"}}).then(function(r){showLocal();if(r&&!r.skip&&!r.busy)refresh()})}
 function xbRun(force){if(window.Xbox&&useDb()&&Xbox.configured())Xbox.autoAll({force:force,onMsg:setRast}).then(function(r){if(r&&!r.skip)refresh()})}
 function autoRun(force){
   if(!window.Retro||!useDb()||!raEmuGames().length||!Retro.configured())return;
@@ -1838,7 +1886,7 @@ function achRow(a,players){
   if(a.src==="retro"){if(ex.ty&&TYPE[ex.ty])meta.push(TYPE[ex.ty]);if(players&&ex.n!=null)meta.push(pct(ex.n,players)+"% dos jogadores")}
   if(a.src==="xbox"&&ex.pr!=null)meta.push(ex.pr+"% dos jogadores");
   var how=visible(a)?(a.desc||"Sem descrição"):"Conquista secreta: a descrição aparece ao desbloquear.";
-  return'<div class="ach'+(lk?" lk":"")+'"><div class="aic'+((a.src==="retro"||a.src==="xbox")&&a.badge?" bd":"")+'">'+badge(a)+'</div><div class="ab"><b>'+esc(a.name)+'</b><em>'+esc(how)+'</em>'+
+  return'<div class="ach'+(lk?" lk":"")+'"><div class="aic'+((a.src==="retro"||a.src==="xbox"||a.src==="local")&&a.badge?" bd":"")+'">'+badge(a)+'</div><div class="ab"><b>'+esc(a.name)+'</b><em>'+esc(how)+'</em>'+
     '<small>'+esc(meta.join(" · "))+'</small>'+
     (own(a)?'<div class="ac"><button class="bt sm" data-act="tog" data-a="'+esc(a.id)+'">'+(lk?"Desbloquear":"Bloquear")+'</button><button class="bt sm dg" data-act="del" data-a="'+esc(a.id)+'">Excluir</button></div>':"")+'</div></div>'}
 function paintGame(){
@@ -2001,7 +2049,7 @@ function sources(){
    {n:"RetroAchievements",d:"Conquistas de consoles clássicos e outras mídias.",t:rs.t,c:rs.c,s:"Sincroniza os jogos de emulador vinculados na página do jogo",go:"retro"},
    {n:"Steam",d:"Biblioteca e conquistas pela API oficial.",t:st.t,c:st.c,s:"Sincronização: pendente · etapa 6",go:"steam"},
    {n:"VORTEX Achievements (site)",d:"Ports, jogos atuais e Android que não estão no RetroAchievements.",t:vx.t,c:vx.c,s:"Aguardando o lançamento do site; configuração pronta",go:"vortex"},
-   {n:"Leitor local do software VORTEX",d:"Lê os arquivos de conquistas do seu projeto na pasta escolhida.",t:(hasN()&&Native.dirName&&Native.dirName("ach"))?"Pasta definida":"Sem pasta",c:"",s:"Leitura: pendente · etapa 5"},
+   {n:"Leitor local do software VORTEX",d:"Lê os arquivos de conquistas do seu projeto na pasta escolhida (somente leitura).",t:(hasN()&&Native.dirName&&Native.dirName("ach"))?"Pasta definida":"Sem pasta",c:(hasN()&&Native.dirName&&Native.dirName("ach"))?"ok":"",s:"Formatos: JSON (vortex.achievements/1) e JSONL (vortex.unlock/1)"},
    {n:"Xbox (OpenXBL)",d:"Conquistas e Gamerscore de jogos Xbox, por um serviço de terceiros (experimental).",t:xb.t,c:xb.c,s:"Sincroniza os jogos com o mesmo nome do seu histórico do Xbox",go:"xbox"},
    {n:"PlayStation (troféus)",d:"A Sony não oferece API pública. O único caminho da comunidade usa o token NPSSO, que equivale à sua senha.",t:"Não implementado",c:"",s:"Aguardando a sua decisão sobre o método"},
    {n:"Hydra",d:"Importação somente leitura.",t:"Pendente",c:"",s:"Etapa 8, depois de pesquisar o formato"}]}
@@ -2037,14 +2085,19 @@ function secGeral(){
    row("Tamanho dos cards de Achievements",sel("cardsize",cfg.cardsize,[["s","Pequeno"],["m","Médio"],["l","Grande"]]));
   return sec("geral","Geral","Idioma, cor, animações, inicialização e interface",b)}
 function secConq(){
-  var b=tog("autoread",cfg.autoread,"Leitura automática dos arquivos","Pendente · etapa 5")+
+  var folder=hasN()&&Native.dirName?Native.dirName("ach"):"",ls0=window.DB&&DB.available?DB.kvGet("local:summary")||"":"";
+  var b=tog("autoread",cfg.autoread,"Leitura automática dos arquivos","Lê a pasta de conquistas locais sempre que você abre Achievements")+
+   row("Pasta de conquistas locais",tag(folder||"Não definida",folder?"ok":""),"Escolha em Jogos e armazenamento")+
+   row("Ler os arquivos agora",'<button class="bt sm" data-act="local-read" style="margin:0">Ler agora</button>',"Valida cada arquivo antes de importar e nunca altera os originais")+'<div class="st-msg" id="local-msg">'+esc(ls0)+'</div>'+
    tog("autosync",cfg.autosync,"Sincronização automática","Pendente · etapa 7")+
    row("Intervalo de sincronização",sel("interval",cfg.interval,[["15","15 minutos"],["30","30 minutos"],["60","1 hora"],["180","3 horas"],["360","6 horas"],["1440","1 vez ao dia"]]),"Pendente · etapa 7")+
    row("Identificar e sincronizar (RetroAchievements e Xbox)",'<button class="bt sm" data-act="sync-all" style="margin:0">Executar agora</button>',"Procura todos os jogos de emulador compatíveis e atualiza as conquistas")+'<div class="st-msg" id="sync-msg"></div>'+
-   '<div class="rw" style="border:0;padding-bottom:0"><span><b>Leitores habilitados</b><small class="hn">Os leitores chegam na etapa 5. O formato só é importado depois de validado.</small></span></div>';
-  [["json","JSON"],["jsonl","JSONL"],["xml","XML"],["ini","INI"],["txt","TXT"],["log","LOG"],["sqlite","SQLite"],["dat","DAT (apenas formatos documentados)"],["bin","BIN (apenas formatos documentados)"]].forEach(function(r){
+   '<div class="rw" style="border:0;padding-bottom:0"><span><b>Leitores</b><small class="hn">JSON e JSONL seguem o contrato do VORTEX Achievements (veja o documento de integração). Os outros formatos só entram depois de documentados e validados.</small></span></div>';
+  [["json","JSON (vortex.achievements/1)"],["jsonl","JSONL (vortex.unlock/1)"]].forEach(function(r){
     b+='<label class="rw"><span>'+r[1]+'</span><input type="checkbox" class="tg" data-reader="'+r[0]+'"'+(cfg.readers[r[0]]?" checked":"")+'></label>'});
+  [["xml","XML"],["ini","INI"],["txt","TXT"],["log","LOG"],["sqlite","SQLite"],["dat","DAT"],["bin","BIN"]].forEach(function(r){b+=row(r[1],tag("Pendente · formato por documentar"))});
   return sec("conq","Conquistas","Leitura, sincronização e leitores",b)}
+
 function secContas(){
   var b='<p class="mu">Fontes de conquistas do VORTEX. Nenhuma conquista é inventada: cada uma mostra a origem.</p>';
   sources().forEach(function(s){b+='<div class="sub"><h4><span>'+esc(s.n)+'</span>'+tag(s.t,s.c)+'</h4><div class="mu">'+esc(s.d)+(s.s?"<br>"+esc(s.s):"")+'</div>'+(s.go?'<div class="btrow" style="margin-top:8px"><button class="bt ghost sm" data-go="'+s.go+'" style="margin:0">Configurar</button></div>':"")+'</div>'});
@@ -2072,7 +2125,7 @@ function secJogos(){
   var g=gamesArr(),com=g.filter(function(x){return x.cover}).length,fav=g.filter(function(x){return x.fav}).length;
   var roms=hasN()&&Native.folderName?Native.folderName():"",ach=hasN()&&Native.dirName?Native.dirName("ach"):"";
   var b=row("Pasta de ROMs",tag(roms||"Não definida",roms?"ok":""))+'<div class="btrow"><button class="bt ghost sm" data-act="folder-roms" style="margin:0 0 8px">Escolher pasta de ROMs</button></div>'+
-   row("Pasta de conquistas locais",tag(ach||"Não definida",ach?"ok":""),"Usada pelo leitor local (etapa 5)")+'<div class="btrow"><button class="bt ghost sm" data-act="dir-ach" style="margin:0 0 8px">Escolher pasta de conquistas</button></div>'+
+   row("Pasta de conquistas locais",tag(ach||"Não definida",ach?"ok":""),"Lida pelo leitor local, só para leitura")+'<div class="btrow"><button class="bt ghost sm" data-act="dir-ach" style="margin:0 0 8px">Escolher pasta de conquistas</button></div>'+
    row("Apps de jogos instalados detectados",info.apps==null?tag("Indisponível"):'<b>'+info.apps+'</b>',"Apps com ícone de abrir no aparelho")+
    '<div class="btrow"><button class="bt sm" data-act="import-apps" style="margin:0">Importar apps e buscar capas</button><button class="bt ghost sm" data-act="rescan" style="margin:0">Atualizar contagem</button></div>'+
    '<div style="height:10px"></div>'+row("Jogos na biblioteca","<b>"+g.length+"</b>")+row("Com capa",'<b>'+com+'</b>')+row("Favoritos","<b>"+fav+"</b>")+
@@ -2098,7 +2151,7 @@ function secPriv(){
    '<div class="sub"><h4>Dados locais</h4><div class="btrow"><button class="bt ghost sm dg" data-act="wipe-creds" style="margin:0">Apagar credenciais salvas</button><button class="bt dg sm" data-act="wipe-all" style="margin:0">Apagar todos os dados</button></div></div>';
   return sec("priv","Privacidade e segurança","Permissões, dados locais, backup e exportação",b)}
 function secSobre(){
-  var b=row("Aplicativo","<b>VORTEX</b>")+row("Versão","<b>"+esc(window.bpVer||"")+"</b>")+row("Etapa atual","4 de 8 · banco de dados e RetroAchievements")+
+  var b=row("Aplicativo","<b>VORTEX</b>")+row("Versão","<b>"+esc(window.bpVer||"")+"</b>")+row("Etapa atual","5 de 8 · leitor local de conquistas")+
    '<div class="sub"><h4>Atualizações</h4><div class="mu">As atualizações chegam pelos Releases do GitHub. Instale o APK novo por cima do atual.</div><label>Repositório (usuário/nome)</label><input type="text" data-repo="1" value="'+esc(cfg.repo)+'" autocapitalize="off" spellcheck="false"><div class="btrow" style="margin-top:10px"><button class="bt sm" data-act="releases" style="margin:0">Abrir página de Releases</button></div></div>'+
    '<div class="sub"><h4>Créditos</h4><div class="mu">Capas e fundos: SteamGridDB e IGDB (Twitch). Conquistas de consoles clássicos: RetroAchievements. As imagens e os dados pertencem aos seus respectivos donos.</div></div>'+
    '<div class="sub"><h4>Licenças</h4><div class="mu">O VORTEX não inclui bibliotecas de terceiros. Os ícones do menu usam o conjunto Material Icons (Apache 2.0).</div></div>';
@@ -2159,6 +2212,8 @@ host.addEventListener("click",function(e){
   else if(a==="wipe-creds"){if(confirm("Apagar todas as chaves e credenciais salvas neste aparelho?")){CRED.concat(["bp_tests"]).forEach(function(k){lset(k,"")});toast("Credenciais apagadas");render()}}
   else if(a==="wipe-all"){if(confirm("Apagar TODOS os dados do VORTEX (biblioteca, conquistas, configurações, chaves e imagens)? Isso não pode ser desfeito.")){try{Native.clearImages()}catch(x){}if(window.DB&&DB.available)["games","achievements","links","history","sync_runs","cache","kv"].forEach(function(t){DB.x("DELETE FROM "+t)});try{localStorage.clear()}catch(x){}location.reload()}}
   else if(a==="sync-all"){var sm=document.getElementById("sync-msg");if(window.Retro)Retro.autoAll({force:true,onMsg:function(m){if(sm)sm.textContent=m}}).then(function(r){return window.Xbox?Xbox.autoAll({force:true,onMsg:function(m){if(sm)sm.textContent=m}}).then(function(){return r}):r}).then(function(r){var s=window.DB&&DB.available?DB.kvGet("ra:summary"):"";if(sm&&s&&r&&!r.skip)sm.textContent=s;if(sm&&r&&r.skip==="config")sm.textContent="Configure o RetroAchievements em APIs e credenciais."});else toast("Indisponível")}
+  else if(a==="local-read"){var lm=document.getElementById("local-msg");if(!window.Local){toast("Indisponível");return}
+    Local.scan({force:true,onMsg:function(m){if(lm)lm.textContent=m}}).then(function(r){if(r&&r.skip==="folder"&&lm)lm.textContent="Escolha a pasta de conquistas em Jogos e armazenamento.";else if(r&&r.skip==="app"&&lm)lm.textContent="Disponível só no app Android.";else if(lm){var i=Local.summary().ignored;lm.textContent=Local.summary().text+(i.length?" | Ignorados: "+i.slice(0,3).join("; "):"")}})}
   else if(a==="clear-ra"){if(window.DB&&DB.available){DB.x("DELETE FROM cache WHERE key LIKE 'ra:%'");toast("Cache limpo");render()}}
   else if(a==="releases"){var u="https://github.com/"+(cfg.repo||"").replace(/^\/+|\/+$/g,"")+"/releases";if(hasN()&&Native.openUrl&&Native.openUrl(u))return;toast("Não foi possível abrir o navegador")}});
 host.addEventListener("change",function(e){
@@ -2838,6 +2893,123 @@ function act(a,gid){
   if(a==="sync"){var e=$("#xb_msg");if(e)e.textContent="Sincronizando…";syncGame(gid).then(function(r){toast(r.ok?"Xbox: "+r.msg:"Falhou: "+r.msg);if(!r.ok){var e2=$("#xb_msg");if(e2)e2.textContent=r.msg}})}
   else if(a==="unlink"){if(confirm("Desvincular este jogo do Xbox?")){DB.batch([["DELETE FROM links WHERE game_id=? AND source='xbox'",[gid]],["DELETE FROM achievements WHERE game_id=? AND source='xbox'",[gid]],["DELETE FROM history WHERE game_id=? AND source='xbox'",[gid]]]);refresh()}}}
 window.Xbox={configured:configured,autoAll:autoAll,syncGame:syncGame,panel:panel,act:act,call:call,getXuid:getXuid};
+})();
+EOF_FILE
+cat > app/src/main/assets/js/localreader.js <<'EOF_FILE'
+/* Leitor local (Etapa 5): lê, SOMENTE para leitura, os arquivos de conquistas do software do usuário
+   na pasta autorizada. Cada arquivo é validado antes de importar; arquivos que não seguem o contrato são ignorados. */
+(function(){
+"use strict";
+var $=function(s){return document.querySelector(s)};
+function jparse(s){try{return JSON.parse(s)}catch(e){return null}}
+function hasDb(){return !!(window.DB&&DB.available)}
+function hasN(){return !!(window.Native&&Native.scanDir&&Native.readUri)}
+var SCH_A="vortex.achievements/1",SCH_U="vortex.unlock/1",MAXA=2000;
+function str(v,max){return typeof v==="string"&&v.length>0&&v.length<=max}
+function cfg(){return jparse(localStorage.getItem("bp_set")||"{}")||{}}
+function readers(){var r=cfg().readers||{};return{json:r.json!==false,jsonl:r.jsonl!==false}}
+function folder(){try{return hasN()&&Native.dirName?Native.dirName("ach"):""}catch(e){return""}}
+function games(){try{return JSON.parse(localStorage.getItem("bp_games")||"[]")}catch(e){return[]}}
+
+function validateAch(j){
+  if(!j||typeof j!=="object"||Array.isArray(j))return{err:"não é um objeto JSON"};
+  if(j.schema!==SCH_A)return{err:"sem o campo schema \""+SCH_A+"\""};
+  var g=j.game;if(!g||!str(g.id,80)||!str(g.title,200))return{err:"game.id e game.title são obrigatórios"};
+  if(!Array.isArray(j.achievements)||j.achievements.length>MAXA)return{err:"lista achievements inválida"};
+  var seen={},list=[];
+  for(var i=0;i<j.achievements.length;i++){
+    var a=j.achievements[i];
+    if(!a||!str(a.id,120)||!str(a.title,200))return{err:"a conquista "+(i+1)+" não tem id ou título"};
+    if(seen[a.id])return{err:"id repetido: "+a.id};seen[a.id]=1;
+    var at=null;if(a.unlockedAt!=null){at=Date.parse(a.unlockedAt);if(isNaN(at))return{err:"unlockedAt inválido em "+a.id}}
+    list.push({id:String(a.id),title:a.title,desc:typeof a.description==="string"?a.description.slice(0,500):"",pts:Math.max(0,parseInt(a.points,10)||0),secret:!!a.secret,at:at,icon:(typeof a.icon==="string"&&/^https:\/\//.test(a.icon))?a.icon:""})}
+  return{game:{id:String(g.id),title:g.title,pkg:typeof g.androidPackage==="string"?g.androidPackage:"",platform:typeof g.platform==="string"?g.platform:""},achs:list}}
+
+function matchGame(game){
+  var gs=games(),lk=DB.q("SELECT game_id FROM links WHERE source='local' AND ext_game_id=?",[game.id])[0];
+  if(lk){var f=gs.filter(function(g){return g.id===lk.game_id})[0];if(f)return f}
+  if(game.pkg){var p=gs.filter(function(g){return g.pkg===game.pkg||(g.emu&&g.emu.pkg===game.pkg)})[0];if(p)return p}
+  var best=null,second=0;
+  gs.forEach(function(g){var s=window.Retro?Retro.score(game.title,g.name):0;if(!best||s>best.s){second=best?best.s:0;best={g:g,s:s}}else if(s>second)second=s});
+  if(best&&(best.s===1||(best.s>=0.85&&best.s-second>=0.15)))return best.g;
+  return null}
+
+function importAch(g,v,fname){
+  var gid=g.id,prev={};
+  DB.q("SELECT ext_id,unlocked FROM achievements WHERE game_id=? AND source='local'",[gid]).forEach(function(p){prev[p.ext_id]=p.unlocked});
+  var L=[],got=0,ids=[];
+  v.achs.forEach(function(a,i){
+    var has=a.at!=null;if(has)got++;ids.push(a.id);
+    L.push(["INSERT OR IGNORE INTO achievements(game_id,source,ext_id,title,description,points,secret,badge,order_idx,unlocked,unlocked_at,hardcore,extra) VALUES(?,?,?,?,?,?,?,?,?,?,?,0,?)",[gid,"local",a.id,a.title,a.desc,a.pts,a.secret?1:0,a.icon,i,has?1:0,a.at,"{}"]]);
+    L.push(["UPDATE achievements SET title=?,description=?,points=?,secret=?,badge=?,order_idx=?,unlocked=CASE WHEN ?=1 THEN 1 ELSE unlocked END,unlocked_at=CASE WHEN ?=1 THEN ? ELSE unlocked_at END WHERE game_id=? AND source='local' AND ext_id=?",[a.title,a.desc,a.pts,a.secret?1:0,a.icon,i,has?1:0,has?1:0,a.at,gid,a.id]]);
+    if(has&&!prev[a.id])L.push(["INSERT INTO history(game_id,source,ext_id,title,at,kind) VALUES(?,?,?,?,?,?)",[gid,"local",a.id,a.title,a.at,"unlock"]])});
+  if(ids.length&&ids.length<900)L.push(["DELETE FROM achievements WHERE game_id=? AND source='local' AND ext_id NOT IN ("+ids.map(function(){return"?"}).join(",")+")",[gid].concat(ids)]);
+  L.push(["INSERT OR REPLACE INTO links(game_id,source,ext_game_id,title,console_id,console_name,image,num_ach,linked_at,meta) VALUES(?,?,?,?,?,?,?,?,?,?)",[gid,"local",v.game.id,v.game.title,0,v.game.platform,"",v.achs.length,Date.now(),JSON.stringify({file:fname})]]);
+  L.push(["INSERT INTO sync_runs(source,game_id,at,ok,message) VALUES(?,?,?,?,?)",["local",gid,Date.now(),1,got+" de "+v.achs.length+" ("+fname+")"]]);
+  return DB.batch(L)?{ok:true,total:v.achs.length,got:got}:{ok:false}}
+
+function applyEvents(text){
+  var lines=text.split(/\r?\n/),R={valid:0,bad:0,applied:0,ignored:0},L=[];
+  lines.forEach(function(line){
+    if(!line.trim())return;
+    var j=jparse(line);
+    if(!j||j.schema!==SCH_U||!str(j.gameId,80)||!str(j.achievementId,120)||isNaN(Date.parse(j.unlockedAt))){R.bad++;return}
+    R.valid++;
+    var lk=DB.q("SELECT game_id FROM links WHERE source='local' AND ext_game_id=?",[j.gameId])[0];
+    if(!lk){R.ignored++;return}
+    var row=DB.q("SELECT unlocked,title FROM achievements WHERE game_id=? AND source='local' AND ext_id=?",[lk.game_id,j.achievementId])[0];
+    if(!row){R.ignored++;return}
+    if(row.unlocked)return;
+    var at=Date.parse(j.unlockedAt);
+    L.push(["UPDATE achievements SET unlocked=1,unlocked_at=? WHERE game_id=? AND source='local' AND ext_id=?",[at,lk.game_id,j.achievementId]]);
+    L.push(["INSERT INTO history(game_id,source,ext_id,title,at,kind) VALUES(?,?,?,?,?,?)",[lk.game_id,"local",j.achievementId,row.title,at,"unlock"]]);
+    R.applied++});
+  if(L.length)DB.batch(L);
+  return R}
+
+var running=false;
+function scan(o){
+  o=o||{};var say=o.onMsg||function(){},force=!!o.force;
+  if(running)return Promise.resolve({busy:true});
+  if(!hasN()||!hasDb())return Promise.resolve({skip:"app"});
+  if(!folder())return Promise.resolve({skip:"folder"});
+  if(!force&&Date.now()-Number(DB.kvGet("local:last")||0)<10*60*1000)return Promise.resolve({skip:"recent"});
+  var rd=readers(),files=jparse(Native.scanDir("ach"))||[];
+  files=files.filter(function(f){return /\.jsonl$/i.test(f.name)?rd.jsonl:rd.json});
+  files.sort(function(a,b){return(/\.jsonl$/i.test(a.name)?1:0)-(/\.jsonl$/i.test(b.name)?1:0)});
+  var S={files:files.length,valid:0,games:0,ach:0,got:0,events:0,ignored:[],nomatch:[],errs:0};
+  running=true;say("Leitor local: lendo "+files.length+" arquivo(s)…");
+  var i=0;
+  function finish(){
+    var tg=DB.q("SELECT COUNT(*) n FROM links WHERE source='local'")[0],ta=DB.q("SELECT COUNT(*) n FROM achievements WHERE source='local'")[0];
+    var p=[S.files+" arquivo(s) na pasta",(tg?tg.n:0)+" jogo(s) lido(s)",(ta?ta.n:0)+" conquistas"];
+    if(S.events)p.push(S.events+" desbloqueio(s) novo(s) do log");
+    if(S.nomatch.length)p.push("sem jogo na biblioteca: "+S.nomatch.slice(0,3).join(", "));
+    if(S.ignored.length)p.push(S.ignored.length+" ignorado(s) (fora do contrato)");
+    var text=p.join(" · ");
+    DB.kvSet("local:summary",text);DB.kvSet("local:last",String(Date.now()));DB.kvSet("local:ignored",JSON.stringify(S.ignored.slice(0,10)));
+    running=false;say(text);if(window.Ach&&Ach.refresh)Ach.refresh();return S}
+  function next(){
+    if(i>=files.length)return Promise.resolve(finish());
+    var f=files[i++],sig=f.size+"|"+f.mtime,key="local:f:"+f.uri;
+    if(!force&&DB.kvGet(key)===sig)return new Promise(function(r){setTimeout(r,0)}).then(next);
+    var text=Native.readUri(f.uri)||"";
+    if(!text.trim()){S.ignored.push(f.name+": vazio ou ilegível");return new Promise(function(r){setTimeout(r,0)}).then(next)}
+    if(/\.jsonl$/i.test(f.name)){
+      var R=applyEvents(text);
+      if(!R.valid){S.ignored.push(f.name+": nenhuma linha no formato "+SCH_U)}
+      else{S.events+=R.applied;DB.kvSet(key,sig)}
+    }else{
+      var v=validateAch(jparse(text));
+      if(v.err){S.ignored.push(f.name+": "+v.err)}
+      else{S.valid++;var g=matchGame(v.game);
+        if(!g)S.nomatch.push(v.game.title);
+        else{var r=importAch(g,v,f.name);if(r.ok){S.games++;S.ach+=r.total;S.got+=r.got;DB.kvSet(key,sig)}else S.ignored.push(f.name+": falha ao gravar")}}}
+    return new Promise(function(r){setTimeout(r,0)}).then(next)}
+  return next().catch(function(e){S.errs++;S.ignored.push(String(e&&e.message||e));return finish()})}
+function summary(){return hasDb()?{text:DB.kvGet("local:summary")||"",last:Number(DB.kvGet("local:last")||0),ignored:jparse(DB.kvGet("local:ignored")||"[]")||[]}:{text:"",last:0,ignored:[]}}
+function auto(){return !!(cfg().autoread&&folder()&&hasDb())}
+window.Local={scan:scan,summary:summary,auto:auto,folder:folder,validate:validateAch};
 })();
 EOF_FILE
 cat > app/src/main/res/values/colors.xml <<'EOF_FILE'
