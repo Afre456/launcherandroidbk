@@ -419,9 +419,20 @@ class MainActivity : Activity() {
     @Volatile
     var fg = true
 
+    companion object {
+        @Volatile
+        var inst: MainActivity? = null
+    }
+
     override fun onResume() {
         super.onResume()
         fg = true
+        inst = this
+    }
+
+    override fun onDestroy() {
+        if (inst === this) inst = null
+        super.onDestroy()
     }
 
     override fun onPause() {
@@ -953,9 +964,10 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun monStart() {
+        fun monStart(every: Int) {
             try {
                 val i = Intent(this@MainActivity, AchService::class.java)
+                i.putExtra("every", every)
                 if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
             } catch (e: Exception) {
             }
@@ -1013,6 +1025,13 @@ class MainActivity : Activity() {
         fun showTrophy(json: String): Boolean {
             if (!TrophyOverlay.canDraw(applicationContext)) return false
             TrophyOverlay.show(applicationContext, json)
+            return true
+        }
+
+        @JavascriptInterface
+        fun showTrophyIn(json: String, ms: Int): Boolean {
+            if (!TrophyOverlay.canDraw(applicationContext)) return false
+            TrophyOverlay.showDelayed(applicationContext, json, ms.toLong())
             return true
         }
 
@@ -4472,9 +4491,10 @@ function syncOne(gid){
   if(window.Retro&&Retro.configured&&Retro.configured()&&linked(gid,"retro"))p=p.then(function(){return Retro.syncGame(gid)}).catch(function(){});
   if(window.Xbox&&Xbox.configured&&Xbox.configured()&&linked(gid,"xbox")&&Date.now()-S.lastX>90000)p=p.then(function(){S.lastX=Date.now();return Xbox.syncGame(gid)}).catch(function(){});
   return p}
-function tick(){
+function tick(force){
   var c=C();
   if(!c.mon||S.busy||!hasDb())return;
+  if(force!==true&&Date.now()-S.lastTick<interval()*0.5)return;   /* o batimento nativo e o timer do JS não conferem em dobro */
   var ids=targets(c),localOn=!!(window.Local&&Local.auto&&Local.auto());
   if(!ids.length&&!(c.monMode==="always"&&localOn)){S.status="Aguardando um jogo";return}
   S.busy=true;S.status="Conferindo…";
@@ -4490,11 +4510,16 @@ function interval(){var s=parseFloat(C().monEvery);return Math.max(EVERY_MIN,s>0
 function start(){
   if(S.tmr)clearInterval(S.tmr);
   S.tmr=setInterval(tick,interval());S.status="Monitorando";S.customMax=maxHist();
-  if(hasN()&&Native.monStart){try{Native.monStart()}catch(e){}}}
+  if(hasN()&&Native.monStart){try{Native.monStart(Math.round(interval()/1000))}catch(e){}}}
 function stop(){
   if(S.tmr)clearInterval(S.tmr);S.tmr=0;S.status="Desligado";
   if(hasN()&&Native.monStop){try{Native.monStop()}catch(e){}}}
-function apply(){var c=C();if(c.mon){if(!S.tmr||S.every!==c.monEvery){S.every=c.monEvery;start()}}else if(S.tmr)stop()}
+function askOnce(){
+  if(!hasN()||!Native.canOverlay||Native.canOverlay()||localStorage.getItem("ps5_ovl_asked"))return;
+  try{localStorage.setItem("ps5_ovl_asked","1")}catch(e){}
+  if(window.bpToast)bpToast("Libere “Exibir sobre outros apps” para os avisos aparecerem por cima do jogo");
+  setTimeout(function(){try{Native.askOverlay()}catch(e){}},1500)}
+function apply(){var c=C();if(c.mon){if(!S.tmr||S.every!==c.monEvery){S.every=c.monEvery;start();askOnce()}}else if(S.tmr)stop()}
 
 /* o jogo abriu: começa a sessão (e confere logo no 1º ciclo) */
 function begin(gid){
@@ -4517,19 +4542,26 @@ var SAMPLES={
   multi:function(){return[{kind:"multi",tier:"gold",title:"3 troféus desbloqueados",desc:"Caçador · Explorador · Colecionador",icon:"",sound:3}]},
   multiplat:function(){return[{kind:"multiplat",tier:"gold",title:"2 troféus de platina",desc:"Jogo A, Jogo B · +6 troféus",icon:"",sound:4}]}};
 function test(kind,delaySec){
-  var f=SAMPLES[kind];if(!f)return;
+  var f=SAMPLES[kind];if(!f)return"app";
   var d=Math.max(0,parseFloat(delaySec)||0);
-  if(hasN()&&Native.showTrophy&&d>0&&Native.canOverlay&&!Native.canOverlay()&&window.bpToast)bpToast("Sem permissão de sobreposição: o teste aparece só dentro do app");
-  setTimeout(function(){deliver(f())},d*1000)}
+  var canOv=hasN()&&Native.canOverlay&&Native.canOverlay();
+  if(d>0&&canOv&&Native.showTrophyIn){          /* timer NATIVO: dispara mesmo com o app em segundo plano */
+    f().forEach(function(p){Native.showTrophyIn(JSON.stringify(decorate(p)),Math.round(d*1000))});return"overlay"}
+  if(d>0&&hasN()&&!canOv)return"noperm";
+  setTimeout(function(){deliver(f())},d*1000);return"app"}
 function setMsg(t){var e=document.getElementById("ps5-nt-msg");if(e)e.textContent=t}
 document.addEventListener("click",function(e){
   var a=e.target.closest&&e.target.closest("[data-act^=ps5-nt-]");if(!a)return;
   var k=a.dataset.act.replace("ps5-nt-",""),c=C();
-  if(SAMPLES[k]){var d=parseFloat(c.ntTestDelay)||0;setMsg(d>0?"Vai aparecer em "+d+" s. Pode abrir outro app agora.":"Mostrando…");test(k,d);if(d>0)setTimeout(function(){setMsg("")},d*1000+6500)}
+  if(SAMPLES[k]){
+    var d=parseFloat(c.ntTestDelay)||0,r=test(k,d);
+    if(r==="noperm"){setMsg("Falta liberar “Exibir sobre outros apps”. Abrindo o ajuste… depois volte e teste de novo.");if(Native.askOverlay)setTimeout(function(){Native.askOverlay()},1200)}
+    else if(r==="overlay"){setMsg("Vai aparecer em "+d+" s POR CIMA do que estiver aberto. Pode abrir o jogo agora.");setTimeout(function(){setMsg("")},d*1000+7000)}
+    else{setMsg(d>0?"Vai aparecer em "+d+" s dentro do app.":"Mostrado dentro do app. Para ver por cima do jogo, escolha um atraso e abra o jogo.");setTimeout(function(){setMsg("")},d*1000+7000)}}
   else if(k==="overlay"){if(hasN()&&Native.askOverlay)Native.askOverlay();else setMsg("Disponível só no app Android")}
   else if(k==="notif"){if(hasN()&&Native.askNotif)Native.askNotif()}
   else if(k==="batt"){if(hasN()&&Native.askBattery)Native.askBattery()}
-  else if(k==="now"){tick();setMsg("Conferindo agora…")}},true);
+  else if(k==="now"){tick(true);setMsg("Conferindo agora…")}},true);
 
 function info(){
   var i={};try{if(hasN()&&Native.monInfo)i=jparse(Native.monInfo())||{}}catch(e){}
@@ -4634,6 +4666,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -4722,6 +4755,7 @@ object TrophyOverlay {
         if (wv != null) return
         val w = WebView(app)
         w.setBackgroundColor(Color.TRANSPARENT)
+        w.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         val s = w.settings
         s.javaScriptEnabled = true
         s.allowFileAccess = true
@@ -4752,6 +4786,10 @@ object TrophyOverlay {
         }
     }
 
+    fun showDelayed(ctx: Context, json: String, ms: Long) {
+        main.postDelayed({ show(ctx, json) }, ms)
+    }
+
     fun show(ctx: Context, json: String) {
         val app = ctx.applicationContext
         main.post {
@@ -4777,7 +4815,8 @@ object TrophyOverlay {
                 val pos = o.optString("pos", "tr")
                 val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
                 val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
                 val lp = WindowManager.LayoutParams(winW, winH, type, flags, PixelFormat.TRANSLUCENT)
                 val top = pos.startsWith("t")
                 val side = pos.substring(1)
@@ -4821,10 +4860,21 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 
 /* Serviço em primeiro plano: mantém o app vivo enquanto o monitor de conquistas confere os jogos. */
 class AchService : Service() {
+    private val h = Handler(Looper.getMainLooper())
+    private var everyMs = 30000L
+    private val beat = object : Runnable {
+        override fun run() {
+            MainActivity.inst?.runJs("if(window.Mon&&Mon.tick)Mon.tick()")
+            h.postDelayed(this, everyMs)
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? {
         return null
     }
@@ -4852,7 +4902,16 @@ class AchService : Service() {
         } else {
             startForeground(1, n)
         }
+        val sec = if (intent != null) intent.getIntExtra("every", 30) else 30
+        everyMs = (if (sec < 10) 10 else sec) * 1000L
+        h.removeCallbacks(beat)
+        h.postDelayed(beat, everyMs)
         return START_STICKY
+    }
+
+    override fun onDestroy() {
+        h.removeCallbacks(beat)
+        super.onDestroy()
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
